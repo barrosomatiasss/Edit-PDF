@@ -1,0 +1,11 @@
+{
+  "name": "edit-pdf-root",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Atajos de raíz para Edit-PDF Studio",
+  "scripts": {
+    "install:frontend": "npm --prefix frontend install",
+    "dev": "npm --prefix frontend run dev",
+    "build:win": "npm --prefix frontend run build:win"
+  }
+}

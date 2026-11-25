@@ -1,73 +1,43 @@
-# Edit-PDF Studio
+# Edit-PDF Studio (Windows Desktop App `.exe` + Docker Engine)
 
-Aplicación de escritorio moderna para la edición y procesamiento de archivos PDF, construida con una arquitectura híbrida **Electron + React + TypeScript + Tailwind CSS** en la interfaz gráfica y un motor local **Python (FastAPI + PyMuPDF + pdf2docx + RapidOCR)** para el procesamiento documental de alto rendimiento.
-
----
-
-## Características Principales
-
-- **Editar PDF:** Visualización fluida con `PDF.js` e inserción de texto, firmas e imágenes.
-- **Unir PDF:** Combinación rápida de múltiples documentos PDF en el orden deseado.
-- **Recortar PDF:** Ajuste visual e interactivo de márgenes (`CropBox`) por página o documento completo.
-- **PDF a Word (`.docx`):** Conversión precisa conservando diseño, tablas e imágenes mediante `pdf2docx`.
-- **OCR al PDF:** Reconocimiento óptico de caracteres local sin dependencias externas gracias a `RapidOCR` + `PyMuPDF`.
+Aplicación nativa de escritorio para Windows (`.exe`) construida con **Electron + React + TypeScript + Tailwind CSS**, conectada a un motor local en contenedor **Docker con Python (FastAPI + PyMuPDF + pdf2docx + RapidOCR)**.
 
 ---
 
-## Arquitectura del Proyecto
+## ¿Cómo funciona la arquitectura de escritorio + Docker?
 
-```text
-Edit-PDF/
-├── backend/                  # Motor local en Python (FastAPI)
-│   ├── app/
-│   │   ├── routers/          # Endpoints HTTP locales (/api/pdf/*)
-│   │   ├── schemas/          # Modelos Pydantic de entrada/salida
-│   │   └── services/         # Lógica con PyMuPDF, pdf2docx y RapidOCR
-│   ├── main.py               # Punto de entrada del servidor local
-│   └── requirements.txt      # Dependencias de Python
-│
-├── frontend/                 # Interfaz de escritorio (Electron + React + TS + Tailwind)
-│   ├── electron/             # Proceso principal de Electron y auto-arranque de Python
-│   ├── src/
-│   │   ├── components/       # Barra lateral y componentes reutilizables
-│   │   ├── features/         # Vistas modulares (edit, merge, crop, to-word, ocr)
-│   │   └── services/         # Cliente API hacia el motor local en Python
-│   └── package.json
-│
-└── README.md
+1. **La Ventana de Escritorio (`.exe` en Windows):** Corre de forma nativa en tu sistema Windows mediante Electron (sin abrir ningún navegador web).
+2. **El Motor de Procesamiento PDF (Contenedor Docker):** Corre aislado dentro de Docker en `localhost:8000` con todas las librerías pesadas de Python (`PyMuPDF`, `pdf2docx`, `RapidOCR`) ya instaladas para que nadie tenga que configurar Python ni OCR manualmente en su PC.
+
+---
+
+## Cómo Ejecutar la App de Escritorio en Desarrollo
+
+### Paso 1: Encender el motor Python en Docker
+Desde la raíz del proyecto (`Edit-PDF`):
+
+```powershell
+docker compose up -d --build
 ```
 
----
-
-## Requisitos Previos
-
-- **Node.js** (v18 o superior)
-- **Python** (v3.10 o superior)
-
----
-
-## Instalación y Ejecución en Desarrollo
-
-### 1. Configurar el motor en Python (`backend`)
-
-```bash
-cd backend
-python -m venv .venv
-# En Windows:
-.venv\Scripts\activate
-# En macOS/Linux:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-python main.py
-```
-
-### 2. Configurar la interfaz gráfica (`frontend`)
-
-En otra terminal:
-
-```bash
+### Paso 2: Abrir la Ventana Nativa de Escritorio en Windows
+```powershell
 cd frontend
 npm install
 npm run dev
 ```
+*(Esto abrirá automáticamente la ventana nativa de escritorio **Edit-PDF Studio** en tu Windows).*
+
+---
+
+## Cómo Generar el Ejecutable `.exe` para Windows
+
+Para compilar la aplicación y obtener el instalador `.exe` y la versión portable `.exe`:
+
+```powershell
+cd frontend
+npm run build:win
+```
+
+Los archivos `.exe` se generarán automáticamente dentro de la carpeta:
+`frontend/release/`
