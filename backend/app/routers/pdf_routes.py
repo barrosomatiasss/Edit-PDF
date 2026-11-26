@@ -116,14 +116,29 @@ async def convert_to_word(
     extract_images: bool = Form(True),
     page_range: str = Form("all"),
 ):
-    output_name = (file.filename or "documento.pdf").replace(".pdf", ".docx")
-    return {
-        "status": "ok",
-        "action": "to-word",
-        "filename": file.filename,
-        "output": output_name,
-        "message": f"Archivo '{output_name}' procesado por el motor pdf2docx.",
-    }
+    """Convierte el documento PDF a formato Microsoft Word (.docx) mediante pdf2docx y devuelve el archivo resultante."""
+    try:
+        pdf_bytes = await file.read()
+        docx_bytes = pdf_service.convert_pdf_to_word(
+            pdf_bytes=pdf_bytes,
+            preserve_tables=preserve_tables,
+            extract_images=extract_images,
+            page_range=page_range,
+        )
+        base_name = (file.filename or "documento.pdf").rsplit(".pdf", 1)[0]
+        download_name = f"{base_name}.docx"
+
+        return Response(
+            content=docx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"'
+            },
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al convertir PDF a Word: {str(e)}"
+        )
 
 
 @router.post("/ocr")

@@ -433,3 +433,71 @@ def crop_pdf_document(
     return output_buffer.getvalue()
 
 
+def convert_pdf_to_word(
+    pdf_bytes: bytes,
+    preserve_tables: bool = True,
+    extract_images: bool = True,
+    page_range: str = "all",
+) -> bytes:
+    """
+    Convierte un documento PDF a formato Microsoft Word (.docx) usando pdf2docx.
+    Soporta selección de páginas (ej. 'all', 'first', '1-5', '2, 4-6'), reconstrucción
+    de tablas editables y filtrado opcional de imágenes.
+    """
+    import os
+    import tempfile
+    from pdf2docx import Converter
+
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    total_pages = len(doc)
+    if total_pages == 0:
+        doc.close()
+        raise ValueError("El archivo PDF no contiene páginas.")
+
+    clean_range = (page_range or "all").strip().lower()
+    if clean_range == "first":
+        selected_indices = [0]
+    else:
+        selected_indices = parse_page_selection(clean_range, total_pages)
+
+    # Si el usuario desactivó la extracción de imágenes, limpiamos las imágenes del PDF temporal
+    if not extract_images:
+        for idx in selected_indices:
+            if 0 <= idx < total_pages:
+                page = doc[idx]
+                for img_info in page.get_images(full=True):
+                    xref = img_info[0]
+                    try:
+                        page.delete_image(xref)
+                    except Exception:
+                        pass
+
+    prepared_pdf_bytes = doc.tobytes(garbage=3, deflate=True)
+    doc.close()
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        in_pdf_path = os.path.join(tmp_dir, "input.pdf")
+        out_docx_path = os.path.join(tmp_dir, "output.docx")
+
+        with open(in_pdf_path, "wb") as f_in:
+            f_in.write(prepared_pdf_bytes)
+
+        cv = Converter(in_pdf_path)
+        try:
+            cv.convert(
+                out_docx_path,
+                pages=selected_indices,
+                parse_lattice_table=bool(preserve_tables),
+                parse_stream_table=bool(preserve_tables),
+            )
+        finally:
+            cv.close()
+
+        if not os.path.exists(out_docx_path):
+            raise RuntimeError("No se pudo generar el documento Word (.docx).")
+
+        with open(out_docx_path, "rb") as f_out:
+            return f_out.read()
+
+
+

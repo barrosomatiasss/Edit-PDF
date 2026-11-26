@@ -143,7 +143,7 @@ export const pdfApi = {
       extractImages: boolean;
       pageRange: string;
     }
-  ) {
+  ): Promise<Blob> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('preserve_tables', String(options.preserveTables));
@@ -154,8 +154,11 @@ export const pdfApi = {
       method: 'POST',
       body: formData,
     });
-    if (!res.ok) throw new Error('Error al convertir PDF a Word');
-    return res.json();
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || 'Error al convertir PDF a Word');
+    }
+    return res.blob();
   },
 
   async runOcr(
