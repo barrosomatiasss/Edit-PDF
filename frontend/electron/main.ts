@@ -1,7 +1,18 @@
 import { app, BrowserWindow } from 'electron';
+import { exec } from 'child_process';
 import path from 'path';
 
 let mainWindow: BrowserWindow | null = null;
+
+function ensureDockerBackendRunning() {
+  const rootDir = path.resolve(__dirname, '../..');
+  exec('docker compose up -d', { cwd: rootDir }, (err) => {
+    if (err) {
+      // Si Docker no está corriendo o ya está iniciado manualmente, continúa normalmente
+      console.log('Nota: Backend Docker no iniciado automáticamente:', err.message);
+    }
+  });
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -9,8 +20,8 @@ function createWindow() {
     height: 860,
     minWidth: 1080,
     minHeight: 720,
-    title: 'Edit-PDF Studio',
-    backgroundColor: '#020617',
+    title: 'Edit-PDF',
+    backgroundColor: '#09090b',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -19,7 +30,6 @@ function createWindow() {
     },
   });
 
-  // Quitar la barra de menú clásica para que luzca como app moderna de Windows
   mainWindow.setMenuBarVisibility(false);
 
   if (process.env.VITE_DEV_SERVER_URL) {
@@ -30,6 +40,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ensureDockerBackendRunning();
   createWindow();
 });
 

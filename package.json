@@ -2,10 +2,13 @@
   "name": "edit-pdf-root",
   "private": true,
   "version": "0.1.0",
-  "description": "Atajos de raíz para Edit-PDF Studio",
+  "description": "Atajos de raíz para Edit-PDF",
   "scripts": {
-    "install:frontend": "npm --prefix frontend install",
+    "start": "docker compose up -d --build && npm --prefix frontend run dev",
     "dev": "npm --prefix frontend run dev",
+    "backend:up": "docker compose up -d --build",
+    "backend:down": "docker compose down",
+    "install:frontend": "npm --prefix frontend install",
     "build:win": "npm --prefix frontend run build:win"
   }
 }

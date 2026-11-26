@@ -1,315 +1,1207 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
-  Type,
-  PenTool,
-  Trash2,
-  Save,
-  RotateCcw,
   FileText,
+  RotateCcw,
+  Download,
   CheckCircle2,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+  Check,
+  X,
+  Replace,
 } from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileDropzone, formatFileSize } from '../../components/FileDropzone';
-import { pdfApi, TextAnnotationPayload } from '../../services/pdfApi';
+import {
+  pdfApi,
+  PdfTextSpan,
+  triggerBlobDownload,
+} from '../../services/pdfApi';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+function sanitizeFontAlias(rawName: string): string {
+  const clean = (rawName || 'Helvetica').replace(/^[A-Z]{6}\+/, '');
+  return `PDF_${clean.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+async function registerEmbeddedPdfFonts(
+  embeddedFonts?: Record<string, string>
+) {
+  if (!embeddedFonts || typeof FontFace === 'undefined') return;
+  for (const [fontName, b64] of Object.entries(embeddedFonts)) {
+    try {
+      const alias = sanitizeFontAlias(fontName);
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const face = new FontFace(alias, bytes.buffer);
+      const loaded = await face.load();
+      document.fonts.add(loaded);
+    } catch {
+      // Fallback a la familia tipográfica cargada
+    }
+  }
+}
+
+function getCssFontFamily(pdfFontName: string): string {
+  const alias = sanitizeFontAlias(pdfFontName);
+  const clean = (pdfFontName || '').toLowerCase();
+  if (clean.includes('ubuntu')) {
+    return `"${alias}", "Ubuntu", Arial, sans-serif`;
+  }
+  if (clean.includes('montserrat')) {
+    return `"${alias}", "Montserrat", Arial, sans-serif`;
+  }
+  if (clean.includes('roboto')) {
+    return `"${alias}", "Roboto", Arial, sans-serif`;
+  }
+  if (clean.includes('open') && clean.includes('sans')) {
+    return `"${alias}", "Open Sans", Arial, sans-serif`;
+  }
+  if (clean.includes('lato')) {
+    return `"${alias}", "Lato", Arial, sans-serif`;
+  }
+  if (clean.includes('calibri')) {
+    return `"${alias}", Calibri, "Open Sans", Arial, sans-serif`;
+  }
+  if (
+    clean.includes('times') ||
+    clean.includes('georgia') ||
+    clean.includes('serif') ||
+    clean.includes('garamond') ||
+    clean.includes('cambria')
+  ) {
+    return `"${alias}", Georgia, "Times New Roman", Times, serif`;
+  }
+  if (
+    clean.includes('courier') ||
+    clean.includes('mono') ||
+    clean.includes('consolas')
+  ) {
+    return `"${alias}", "Courier New", Courier, monospace`;
+  }
+  return `"${alias}", "Inter", Arial, Helvetica, sans-serif`;
+}
+
+function isBoldFont(pdfFontName: string, flags: number): boolean {
+  const clean = (pdfFontName || '').toLowerCase();
+  return (
+    clean.includes('bold') ||
+    clean.includes('black') ||
+    clean.includes('heavy') ||
+    clean.includes('demi') ||
+    Boolean(flags & 16)
+  );
+}
+
+function isItalicFont(pdfFontName: string, flags: number): boolean {
+  const clean = (pdfFontName || '').toLowerCase();
+  return (
+    clean.includes('italic') ||
+    clean.includes('oblique') ||
+    Boolean(flags & 2)
+  );
+}
+
+function parseHexToRgb(hex: string): [number, number, number] {
+  const clean = (hex || '#000000').replace('#', '');
+  if (clean.length !== 6) return [0, 0, 0];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function detectActualTextAndBgColors(
+  baseImageData: ImageData,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): { bgRgb: [number, number, number]; textHex: string } {
+  const W = baseImageData.width;
+  const H = baseImageData.height;
+  const src = baseImageData.data;
+
+  const borderSamples: [number, number, number][] = [];
+  const stepX = Math.max(1, Math.floor((x1 - x0) / 25));
+
+  for (let gx = x0; gx <= x1; gx += stepX) {
+    for (const dy of [-5, -3, 3, 5]) {
+      const sy = dy < 0 ? Math.max(0, y0 + dy) : Math.min(H - 1, y1 + dy);
+      const idx = (sy * W + gx) * 4;
+      borderSamples.push([src[idx], src[idx + 1], src[idx + 2]]);
+    }
+  }
+
+  const rs = borderSamples.map((c) => c[0]).sort((a, b) => a - b);
+  const gs = borderSamples.map((c) => c[1]).sort((a, b) => a - b);
+  const bs = borderSamples.map((c) => c[2]).sort((a, b) => a - b);
+  const mid = Math.floor(borderSamples.length / 2) || 0;
+  const bgRgb: [number, number, number] = [
+    rs[mid] ?? 255,
+    gs[mid] ?? 255,
+    bs[mid] ?? 255,
+  ];
+
+  let maxDist = -1;
+  let bestTextRgb: [number, number, number] = [0, 0, 0];
+  const centerY0 = Math.floor(y0 + (y1 - y0) * 0.2);
+  const centerY1 = Math.ceil(y0 + (y1 - y0) * 0.75);
+
+  for (let py = centerY0; py <= centerY1; py += 2) {
+    for (let px = x0; px <= x1; px += 2) {
+      const idx = (py * W + px) * 4;
+      const r = src[idx];
+      const g = src[idx + 1];
+      const b = src[idx + 2];
+      const dist =
+        Math.abs(r - bgRgb[0]) +
+        Math.abs(g - bgRgb[1]) +
+        Math.abs(b - bgRgb[2]);
+      if (dist > maxDist) {
+        maxDist = dist;
+        bestTextRgb = [r, g, b];
+      }
+    }
+  }
+
+  const textHex = `#${bestTextRgb[0].toString(16).padStart(2, '0')}${bestTextRgb[1]
+    .toString(16)
+    .padStart(2, '0')}${bestTextRgb[2].toString(16).padStart(2, '0')}`;
+
+  return { bgRgb, textHex };
+}
+
+interface GlyphBoundsPx {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  originXPx: number;
+  originYPx: number;
+  fontSizePx: number;
+  originalWidthPx: number;
+}
+
+function computeExactGlyphBoundsPx(
+  targetSpan: PdfTextSpan,
+  unmodifiedNeighbors: PdfTextSpan[],
+  pageWidthPt: number,
+  pageHeightPt: number,
+  canvasW: number,
+  canvasH: number
+): GlyphBoundsPx {
+  const scaleX = pageWidthPt > 0 ? canvasW / pageWidthPt : 1.0;
+  const scaleY = pageHeightPt > 0 ? canvasH / pageHeightPt : 1.0;
+
+  const fontSizePx = targetSpan.fontSize * scaleY;
+  const originXPx = targetSpan.origin[0] * scaleX;
+  const originYPx = targetSpan.origin[1] * scaleY;
+
+  const rawX0 = Math.floor((targetSpan.xPercent / 100) * canvasW);
+  const rawX1 = Math.ceil(
+    ((targetSpan.xPercent + targetSpan.widthPercent) / 100) * canvasW
+  );
+  const rawY0 = Math.floor((targetSpan.yPercent / 100) * canvasH);
+  const rawY1 = Math.ceil(
+    ((targetSpan.yPercent + targetSpan.heightPercent) / 100) * canvasH
+  );
+
+  const hasDescenders = /[gjpqy,;()Q]/.test(targetSpan.originalText);
+
+  const ourGlyphTop = Math.floor(originYPx - fontSizePx * 0.80);
+  const ourGlyphBot = Math.ceil(
+    originYPx + fontSizePx * (hasDescenders ? 0.25 : 0.07)
+  );
+
+  let y0 = Math.max(0, Math.min(rawY0, ourGlyphTop) - 2);
+  let y1 = Math.min(
+    canvasH - 1,
+    hasDescenders ? Math.max(rawY1, ourGlyphBot) + 2 : ourGlyphBot + 2
+  );
+
+  const x0 = Math.max(0, rawX0 - 3);
+  const x1 = Math.min(canvasW - 1, rawX1 + 3);
+
+  for (const nb of unmodifiedNeighbors) {
+    const nbX0 = Math.floor((nb.xPercent / 100) * canvasW);
+    const nbX1 = Math.ceil(((nb.xPercent + nb.widthPercent) / 100) * canvasW);
+
+    const horizontalOverlap = Math.min(x1, nbX1) - Math.max(x0, nbX0);
+    if (horizontalOverlap <= 0) continue;
+
+    const nbOriginYPx = nb.origin[1] * scaleY;
+    const nbFontSizePx = nb.fontSize * scaleY;
+
+    if (
+      Math.abs(nbOriginYPx - originYPx) <
+      Math.min(fontSizePx, nbFontSizePx) * 0.4
+    ) {
+      continue;
+    }
+
+    const nbHasDesc = /[gjpqy,;()Q]/.test(nb.originalText);
+    const nbGlyphTop = Math.floor(nbOriginYPx - nbFontSizePx * 0.77);
+    const nbGlyphBot = Math.ceil(
+      nbOriginYPx + nbFontSizePx * (nbHasDesc ? 0.24 : 0.06)
+    );
+
+    if (nbOriginYPx > originYPx) {
+      const midGapY = Math.floor((ourGlyphBot + nbGlyphTop) / 2);
+      const safeBot = Math.min(midGapY, nbGlyphTop - 1);
+      if (y1 > safeBot) {
+        y1 = Math.max(Math.ceil(originYPx + 1), safeBot);
+      }
+    } else if (nbOriginYPx < originYPx) {
+      const midGapY = Math.ceil((nbGlyphBot + ourGlyphTop) / 2);
+      const safeTop = Math.max(midGapY, nbGlyphBot + 1);
+      if (y0 < safeTop) {
+        y0 = Math.min(Math.floor(originYPx - fontSizePx * 0.72), safeTop);
+      }
+    }
+  }
+
+  return {
+    x0,
+    y0,
+    x1,
+    y1,
+    originXPx,
+    originYPx,
+    fontSizePx,
+    originalWidthPx: Math.max(10, rawX1 - rawX0),
+  };
+}
+
+function eraseTextInCanvas(
+  ctx: CanvasRenderingContext2D,
+  baseImageData: ImageData,
+  bounds: GlyphBoundsPx,
+  textColorHex: string
+) {
+  const W = baseImageData.width;
+  const H = baseImageData.height;
+  const { x0, y0, x1, y1 } = bounds;
+  if (x1 <= x0 || y1 <= y0) return;
+
+  const rectW = x1 - x0 + 1;
+  const rectH = y1 - y0 + 1;
+  const src = baseImageData.data;
+  const patch = ctx.createImageData(rectW, rectH);
+  const dst = patch.data;
+
+  const { bgRgb, textHex } = detectActualTextAndBgColors(
+    baseImageData,
+    x0,
+    y0,
+    x1,
+    y1
+  );
+  const textRgb = parseHexToRgb(
+    textColorHex && textColorHex !== '#000000' ? textColorHex : textHex
+  );
+
+  const totalContrast =
+    Math.abs(textRgb[0] - bgRgb[0]) +
+    Math.abs(textRgb[1] - bgRgb[1]) +
+    Math.abs(textRgb[2] - bgRgb[2]);
+
+  const minValidDist = Math.max(85, totalContrast * 0.85);
+  let lastValidBg: [number, number, number] = bgRgb;
+
+  const scanY0 = Math.max(0, y0 - 3);
+  const scanY1 = Math.min(H - 1, y1 + 3);
+
+  for (let col = 0; col < rectW; col++) {
+    const gx = x0 + col;
+    let bestColRgb: [number, number, number] | null = null;
+    let bestDistFromText = -1;
+
+    for (let sy = scanY0; sy <= scanY1; sy += 1) {
+      const idx = (sy * W + gx) * 4;
+      const r = src[idx];
+      const g = src[idx + 1];
+      const b = src[idx + 2];
+      const distToText =
+        Math.abs(r - textRgb[0]) +
+        Math.abs(g - textRgb[1]) +
+        Math.abs(b - textRgb[2]);
+
+      if (distToText > bestDistFromText) {
+        bestDistFromText = distToText;
+        bestColRgb = [r, g, b];
+      }
+    }
+
+    const colBg =
+      bestColRgb && bestDistFromText >= minValidDist
+        ? bestColRgb
+        : lastValidBg;
+    if (bestDistFromText >= minValidDist && bestColRgb) {
+      lastValidBg = bestColRgb;
+    }
+
+    for (let row = 0; row < rectH; row++) {
+      const dstIdx = (row * rectW + col) * 4;
+      dst[dstIdx] = colBg[0];
+      dst[dstIdx + 1] = colBg[1];
+      dst[dstIdx + 2] = colBg[2];
+      dst[dstIdx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(patch, x0, y0);
+}
+
+function drawReplacementTextOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  span: PdfTextSpan,
+  bounds: GlyphBoundsPx,
+  canvasW: number
+) {
+  if (!span.text) return;
+
+  const fontFamily = getCssFontFamily(span.fontName);
+  const weight = isBoldFont(span.fontName, span.flags) ? '700' : '400';
+  const style = isItalicFont(span.fontName, span.flags) ? 'italic' : 'normal';
+
+  let fontSizePx = bounds.fontSizePx;
+  ctx.save();
+  ctx.font = `${style} ${weight} ${fontSizePx}px ${fontFamily}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = span.color || '#000000';
+
+  const origMeasuredW = ctx.measureText(span.originalText || 'M').width;
+  let stretchX = 1.0;
+  if (origMeasuredW > 5 && bounds.originalWidthPx > 5) {
+    const rawRatio = bounds.originalWidthPx / origMeasuredW;
+    stretchX = Math.max(0.88, Math.min(1.12, rawRatio));
+  }
+
+  const maxAvailableWidth = Math.max(20, canvasW - bounds.originXPx - 10);
+  const newMeasuredW = ctx.measureText(span.text).width * stretchX;
+  if (newMeasuredW > maxAvailableWidth && newMeasuredW > 0) {
+    const shrinkFactor = maxAvailableWidth / newMeasuredW;
+    fontSizePx = Math.max(8, fontSizePx * shrinkFactor);
+    ctx.font = `${style} ${weight} ${fontSizePx}px ${fontFamily}`;
+  }
+
+  ctx.translate(bounds.originXPx, bounds.originYPx);
+  ctx.scale(stretchX, 1.0);
+  ctx.fillText(span.text, 0, 0);
+  ctx.restore();
+}
 
 export function EditPdfView() {
   const [file, setFile] = useState<File | null>(null);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [annotations, setAnnotations] = useState<TextAnnotationPayload[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const [newText, setNewText] = useState('Texto');
-  const [fontSize, setFontSize] = useState(
-    () => Number(localStorage.getItem('editpdf_font_size')) || 16
-  );
-  const [color, setColor] = useState('#18181b');
+  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [totalPages, setTotalPages] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
 
+  const [pdfPageWidthPt, setPdfPageWidthPt] = useState(595);
+  const [pdfPageHeightPt, setPdfPageHeightPt] = useState(842);
+  const [canvasDisplayWidth, setCanvasDisplayWidth] = useState(595);
+  const [canvasDisplayHeight, setCanvasDisplayHeight] = useState(842);
+  const [zoomFactor, setZoomFactor] = useState(1.0);
+  const [pageRenderVersion, setPageRenderVersion] = useState(0);
+
+  const [spans, setSpans] = useState<PdfTextSpan[]>([]);
+  const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+
+  // Panel desplegable opcional de Buscar y reemplazar
+  const [showFindBar, setShowFindBar] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+
+  const [isLoadingSpans, setIsLoadingSpans] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const viewerContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseImageDataRef = useRef<ImageData | null>(null);
+  const floatingInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Cargar PDF y extraer bloques de texto
   useEffect(() => {
     if (!file) {
-      setPdfUrl(null);
+      setPdfDoc(null);
+      setSpans([]);
+      setSelectedSpanId(null);
+      setTotalPages(1);
+      setPageNumber(1);
+      baseImageDataRef.current = null;
       return;
     }
-    const url = URL.createObjectURL(file);
-    setPdfUrl(url);
-    return () => URL.revokeObjectURL(url);
+
+    let cancelled = false;
+
+    const loadDocumentAndText = async () => {
+      setIsLoadingSpans(true);
+      setErrorMessage(null);
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+        const loadedDoc = await loadingTask.promise;
+        if (cancelled) return;
+
+        setPdfDoc(loadedDoc);
+        setTotalPages(loadedDoc.numPages);
+        setPageNumber(1);
+        setZoomFactor(1.0);
+
+        try {
+          const extracted = await pdfApi.extractTextSpans(file);
+          if (!cancelled) {
+            await registerEmbeddedPdfFonts(extracted.embeddedFonts);
+            const allSpans = extracted.pages.flatMap((p) => p.spans);
+            setSpans(allSpans);
+            setIsLoadingSpans(false);
+            return;
+          }
+        } catch {
+          const fallbackSpans: PdfTextSpan[] = [];
+          for (let p = 1; p <= loadedDoc.numPages; p++) {
+            const page = await loadedDoc.getPage(p);
+            const vp = page.getViewport({ scale: 1.0 });
+            const content = await page.getTextContent();
+
+            const rawItems: {
+              str: string;
+              x0: number;
+              x1: number;
+              topY: number;
+              botY: number;
+              baselineY: number;
+              fontHeight: number;
+              fontName: string;
+            }[] = [];
+
+            for (const item of content.items) {
+              if (!('str' in item) || !item.str.trim()) continue;
+              const tx = item.transform;
+              const fontHeight =
+                Math.round(Math.hypot(tx[2], tx[3]) * 100) / 100 ||
+                item.height ||
+                12;
+              const x0 = tx[4];
+              const baselineY = vp.height - tx[5];
+              const topY = baselineY - fontHeight * 0.85;
+              const width = item.width || item.str.length * (fontHeight * 0.55);
+              const botY = baselineY + fontHeight * 0.22;
+
+              rawItems.push({
+                str: item.str,
+                x0,
+                x1: x0 + width,
+                topY,
+                botY,
+                baselineY,
+                fontHeight,
+                fontName: item.fontName || 'Helvetica',
+              });
+            }
+
+            const mergedLines: typeof rawItems = [];
+            for (const curr of rawItems) {
+              const prev = mergedLines[mergedLines.length - 1];
+              if (
+                prev &&
+                Math.abs(curr.baselineY - prev.baselineY) <
+                  curr.fontHeight * 0.25 &&
+                Math.abs(curr.fontHeight - prev.fontHeight) < 2.0 &&
+                curr.x0 >= prev.x0 - 5
+              ) {
+                const gap = curr.x0 - prev.x1;
+                const needsSpace =
+                  gap > curr.fontHeight * 0.15 &&
+                  !prev.str.endsWith(' ') &&
+                  !curr.str.startsWith(' ');
+                prev.str = prev.str + (needsSpace ? ' ' : '') + curr.str;
+                prev.x0 = Math.min(prev.x0, curr.x0);
+                prev.x1 = Math.max(prev.x1, curr.x1);
+                prev.topY = Math.min(prev.topY, curr.topY);
+                prev.botY = Math.max(prev.botY, curr.botY);
+              } else {
+                mergedLines.push({ ...curr });
+              }
+            }
+
+            mergedLines.forEach((line, idx) => {
+              const w = line.x1 - line.x0;
+              const h = line.botY - line.topY;
+              fallbackSpans.push({
+                id: `p${p}_s${idx + 1}`,
+                pageNumber: p,
+                originalText: line.str,
+                text: line.str,
+                bbox: [line.x0, line.topY, line.x1, line.botY],
+                origin: [line.x0, line.baselineY],
+                xPercent: (line.x0 / vp.width) * 100,
+                yPercent: (line.topY / vp.height) * 100,
+                widthPercent: (w / vp.width) * 100,
+                heightPercent: (h / vp.height) * 100,
+                fontName: line.fontName,
+                fontSize: line.fontHeight,
+                flags: 0,
+                color: '#000000',
+              });
+            });
+          }
+          if (!cancelled) {
+            setSpans(fallbackSpans);
+          }
+        }
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) {
+          setErrorMessage('No se pudo leer el archivo PDF.');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingSpans(false);
+        }
+      }
+    };
+
+    loadDocumentAndText();
+    return () => {
+      cancelled = true;
+    };
   }, [file]);
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xPercent = Math.round(((e.clientX - rect.left) / rect.width) * 100);
-    const yPercent = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+  // Renderizar la página original en el canvas
+  useEffect(() => {
+    if (!pdfDoc || !canvasRef.current) return;
+    let renderTask: pdfjsLib.RenderTask | null = null;
+    let cancelled = false;
 
-    const item: TextAnnotationPayload = {
-      id: crypto.randomUUID(),
-      pageNumber,
-      xPercent: Math.max(5, Math.min(85, xPercent)),
-      yPercent: Math.max(5, Math.min(90, yPercent)),
-      text: newText || 'Texto',
-      fontSize,
-      color,
+    const renderPage = async () => {
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        const unscaledViewport = page.getViewport({ scale: 1.0 });
+        setPdfPageWidthPt(unscaledViewport.width);
+        setPdfPageHeightPt(unscaledViewport.height);
+
+        const containerWidth =
+          viewerContainerRef.current?.clientWidth || 820;
+        const targetBaseWidth = Math.max(420, Math.min(760, containerWidth - 64));
+        const fitScale = Math.min(
+          1.45,
+          targetBaseWidth / unscaledViewport.width
+        );
+        const finalScale = fitScale * zoomFactor;
+
+        const viewport = page.getViewport({ scale: finalScale });
+        const canvas = canvasRef.current!;
+        const context = canvas.getContext('2d');
+        if (!context) return;
+
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        setCanvasDisplayWidth(viewport.width);
+        setCanvasDisplayHeight(viewport.height);
+
+        renderTask = page.render({
+          canvasContext: context,
+          viewport,
+        });
+        await renderTask.promise;
+
+        if (cancelled) return;
+
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+        if (cancelled) return;
+
+        const baseImg = context.getImageData(
+          0,
+          0,
+          canvas.width,
+          canvas.height
+        );
+        baseImageDataRef.current = baseImg;
+
+        setSpans((prev) =>
+          prev.map((sp) => {
+            if (sp.pageNumber !== pageNumber) return sp;
+            const W = baseImg.width;
+            const H = baseImg.height;
+            const x0 = Math.max(0, Math.floor((sp.xPercent / 100) * W));
+            const y0 = Math.max(0, Math.floor((sp.yPercent / 100) * H));
+            const x1 = Math.min(
+              W - 1,
+              Math.ceil(((sp.xPercent + sp.widthPercent) / 100) * W)
+            );
+            const y1 = Math.min(
+              H - 1,
+              Math.ceil(((sp.yPercent + sp.heightPercent) / 100) * H)
+            );
+            const { textHex } = detectActualTextAndBgColors(
+              baseImg,
+              x0,
+              y0,
+              x1,
+              y1
+            );
+            return sp.color === '#000000' ? { ...sp, color: textHex } : sp;
+          })
+        );
+
+        setPageRenderVersion((v) => v + 1);
+      } catch {
+        // Cancelación normal
+      }
     };
 
-    setAnnotations((prev) => [...prev, item]);
-    setSelectedId(item.id);
+    renderPage();
+    return () => {
+      cancelled = true;
+      if (renderTask) {
+        renderTask.cancel();
+      }
+    };
+  }, [pdfDoc, pageNumber, zoomFactor]);
+
+  // Redibujar en el propio <canvas> cualquier línea modificada
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const baseData = baseImageDataRef.current;
+    if (!canvas || !baseData) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.putImageData(baseData, 0, 0);
+
+    const pageSpans = spans.filter((s) => s.pageNumber === pageNumber);
+    const modifiedIds = new Set(
+      pageSpans
+        .filter((s) => s.text !== s.originalText)
+        .map((s) => s.id)
+    );
+
+    if (modifiedIds.size === 0) return;
+
+    const unmodifiedNeighbors = pageSpans.filter((s) => !modifiedIds.has(s.id));
+
+    const computedBoundsMap = new Map<string, GlyphBoundsPx>();
+    for (const sp of pageSpans) {
+      if (!modifiedIds.has(sp.id)) continue;
+      const bounds = computeExactGlyphBoundsPx(
+        sp,
+        unmodifiedNeighbors,
+        pdfPageWidthPt,
+        pdfPageHeightPt,
+        canvas.width,
+        canvas.height
+      );
+      computedBoundsMap.set(sp.id, bounds);
+      eraseTextInCanvas(ctx, baseData, bounds, sp.color);
+    }
+
+    for (const sp of pageSpans) {
+      if (!modifiedIds.has(sp.id)) continue;
+      const bounds = computedBoundsMap.get(sp.id)!;
+      drawReplacementTextOnCanvas(ctx, sp, bounds, canvas.width);
+    }
+  }, [
+    spans,
+    pageNumber,
+    pageRenderVersion,
+    pdfPageWidthPt,
+    pdfPageHeightPt,
+  ]);
+
+  const updateSpanText = (id: string, newText: string) => {
+    setSpans((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, text: newText } : s))
+    );
     setStatusMessage(null);
   };
 
-  const addQuickSignature = () => {
-    const item: TextAnnotationPayload = {
-      id: crypto.randomUUID(),
-      pageNumber,
-      xPercent: 65,
-      yPercent: 82,
-      text: 'Firmado',
-      fontSize: 18,
-      color: '#18181b',
-    };
-    setAnnotations((prev) => [...prev, item]);
-    setSelectedId(item.id);
+  const updateSpanColor = (id: string, newColor: string) => {
+    setSpans((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, color: newColor } : s))
+    );
+    setStatusMessage(null);
   };
 
-  const removeAnnotation = (id: string) => {
-    setAnnotations((prev) => prev.filter((a) => a.id !== id));
-    if (selectedId === id) setSelectedId(null);
+  const resetSpan = (id: string) => {
+    setSpans((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, text: s.originalText } : s))
+    );
   };
+
+  const handleFindAndReplace = () => {
+    if (!findText) return;
+    let count = 0;
+    setSpans((prev) =>
+      prev.map((s) => {
+        if (s.text.includes(findText)) {
+          count++;
+          return { ...s, text: s.text.split(findText).join(replaceText) };
+        }
+        return s;
+      })
+    );
+    if (count > 0) {
+      setStatusMessage(
+        `Se reemplazó "${findText}" por "${replaceText}" en ${count} línea(s).`
+      );
+      setShowFindBar(false);
+    } else {
+      setErrorMessage(`No se encontró "${findText}" en el documento.`);
+    }
+  };
+
+  const modifiedSpans = spans.filter((s) => s.text !== s.originalText);
+  const currentPageSpans = spans.filter((s) => s.pageNumber === pageNumber);
+  const selectedSpan = spans.find((s) => s.id === selectedSpanId) || null;
 
   const handleSavePdf = async () => {
-    if (!file) return;
+    if (!file || modifiedSpans.length === 0) return;
     setIsSaving(true);
     setStatusMessage(null);
+    setErrorMessage(null);
+
     try {
-      const response = await pdfApi.edit(file, annotations);
-      setStatusMessage(response?.message || 'Cambios guardados en el PDF.');
-    } catch {
-      setStatusMessage(`Documento preparado con ${annotations.length} ediciones.`);
+      const editedBlob = await pdfApi.edit(file, modifiedSpans);
+      const suffix = localStorage.getItem('editpdf_suffix') || '_editado';
+      const baseName = file.name.replace(/\.pdf$/i, '');
+      const outName = `${baseName}${suffix}.pdf`;
+
+      triggerBlobDownload(editedBlob, outName);
+      setStatusMessage(`Cambios aplicados y descargados en "${outName}".`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Error de conexión con el motor Python.';
+      setErrorMessage(
+        `No se pudo guardar el PDF (${msg}). Verifica que el contenedor Docker esté activo.`
+      );
     } finally {
       setIsSaving(false);
     }
   };
 
+  // Calcular coordenadas del editor contextual flotante sobre la página para el texto seleccionado
+  let selectedBounds: GlyphBoundsPx | null = null;
+  if (selectedSpan && selectedSpan.pageNumber === pageNumber) {
+    selectedBounds = computeExactGlyphBoundsPx(
+      selectedSpan,
+      currentPageSpans.filter((s) => s.id !== selectedSpan.id),
+      pdfPageWidthPt,
+      pdfPageHeightPt,
+      canvasDisplayWidth,
+      canvasDisplayHeight
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
           Editar PDF
         </h1>
         <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-          Carga un documento para agregar textos, firmas o anotaciones haciendo clic directamente sobre la página donde quieras colocarlos.
+          Haz clic directamente sobre cualquier texto del documento para abrir su editor flotante y modificarlo conservando su diseño, fuente y tamaño original.
         </p>
       </div>
 
       {!file ? (
         <FileDropzone
-          onFilesSelected={(files) => setFile(files[0])}
-          title="Selecciona o arrastra el archivo PDF que deseas editar"
-          subtitle="Podrás previsualizar cada página e insertar elementos encima"
+          onFilesSelected={(files) => {
+            setFile(files[0]);
+            setStatusMessage(null);
+            setErrorMessage(null);
+          }}
+          title="Selecciona o arrastra el archivo PDF cuyo texto deseas modificar"
+          subtitle="Edición directa sobre la hoja conservando fondos de color, fuentes y tamaños originales"
         />
       ) : (
-        <div className="space-y-5">
-          <div className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center">
+        <div className="space-y-3">
+          {/* Barra de herramientas unificada tipo Studio */}
+          <div className="p-2.5 px-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            {/* Archivo activo */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[200px]">
                   {file.name}
                 </h3>
-                <p className="text-xs text-zinc-500">
+                <p className="text-[11px] text-zinc-500">
                   {formatFileSize(file.size)}
+                  {modifiedSpans.length > 0 && (
+                    <span className="ml-1.5 px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
+                      {modifiedSpans.length} cambio(s)
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
 
+            {/* Controles centrales: Paginación y Zoom */}
             <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2 py-1">
+                <button
+                  onClick={() => {
+                    setSelectedSpanId(null);
+                    setPageNumber((p) => Math.max(1, p - 1));
+                  }}
+                  disabled={pageNumber <= 1}
+                  className="p-1 rounded-md hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-30 transition"
+                  title="Página anterior"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 select-none">
+                  {pageNumber} / {totalPages}
+                </span>
+                <button
+                  onClick={() => {
+                    setSelectedSpanId(null);
+                    setPageNumber((p) => Math.min(totalPages, p + 1));
+                  }}
+                  disabled={pageNumber >= totalPages}
+                  className="p-1 rounded-md hover:bg-zinc-200/60 dark:hover:bg-zinc-800 disabled:opacity-30 transition"
+                  title="Página siguiente"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-0.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-1.5 py-1">
+                <button
+                  onClick={() =>
+                    setZoomFactor((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))
+                  }
+                  className="p-1 rounded-md hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition"
+                  title="Alejar"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setZoomFactor(1.0)}
+                  className="px-1.5 font-mono text-[11px] text-zinc-700 dark:text-zinc-300"
+                  title="Restablecer zoom"
+                >
+                  {Math.round(zoomFactor * 100)}%
+                </button>
+                <button
+                  onClick={() =>
+                    setZoomFactor((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))
+                  }
+                  className="p-1 rounded-md hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition"
+                  title="Acercar"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                onClick={() => setShowFindBar((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border transition flex items-center gap-1.5 ${
+                  showFindBar
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+                title="Buscar y reemplazar texto"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Buscar</span>
+              </button>
+            </div>
+
+            {/* Acciones derechas */}
+            <div className="flex items-center gap-2">
+              {modifiedSpans.length > 0 && (
+                <button
+                  onClick={() =>
+                    setSpans((prev) =>
+                      prev.map((s) => ({ ...s, text: s.originalText }))
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
+                  title="Revertir todos los cambios"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Deshacer</span>
+                </button>
+              )}
+
               <button
                 onClick={() => {
                   setFile(null);
-                  setAnnotations([]);
+                  setSpans([]);
+                  setSelectedSpanId(null);
                   setStatusMessage(null);
+                  setErrorMessage(null);
                 }}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Cambiar archivo
+                <span className="hidden md:inline">Cambiar</span>
               </button>
 
               <button
                 onClick={handleSavePdf}
-                disabled={isSaving}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 disabled:opacity-50 transition flex items-center gap-1.5"
+                disabled={isSaving || modifiedSpans.length === 0}
+                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 disabled:opacity-40 transition flex items-center gap-1.5 shadow-sm"
               >
-                <Save className="w-3.5 h-3.5" />
-                {isSaving ? 'Guardando...' : 'Guardar PDF'}
+                <Download className="w-3.5 h-3.5" />
+                {isSaving
+                  ? 'Guardando...'
+                  : modifiedSpans.length > 0
+                  ? `Guardar PDF (${modifiedSpans.length})`
+                  : 'Guardar PDF'}
               </button>
             </div>
           </div>
 
+          {/* Barra desplegable de Buscar y Reemplazar (solo cuando se activa) */}
+          {showFindBar && (
+            <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-1">
+                <Replace className="w-3.5 h-3.5" />
+                <span>Reemplazar:</span>
+              </div>
+              <input
+                type="text"
+                value={findText}
+                onChange={(e) => setFindText(e.target.value)}
+                placeholder="Texto a buscar..."
+                className="flex-1 min-w-[140px] px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-500"
+              />
+              <input
+                type="text"
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                placeholder="Nuevo texto..."
+                className="flex-1 min-w-[140px] px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-500"
+              />
+              <button
+                onClick={handleFindAndReplace}
+                disabled={!findText}
+                className="px-3.5 py-1.5 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-40 text-xs font-semibold transition"
+              >
+                Reemplazar todo
+              </button>
+              <button
+                onClick={() => setShowFindBar(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {statusMessage && (
-            <div className="p-3 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{statusMessage}</span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-                <span>Haz clic sobre la hoja para insertar el texto configurado</span>
-                <div className="flex items-center gap-2">
-                  <span>Página</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={pageNumber}
-                    onChange={(e) =>
-                      setPageNumber(Math.max(1, Number(e.target.value)))
-                    }
-                    className="w-14 px-2 py-1 rounded-md bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 text-center"
-                  />
-                </div>
+          {errorMessage && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {/* Lienzo Principal Centrado a Pantalla Completa */}
+          <div
+            ref={viewerContainerRef}
+            onClick={() => setSelectedSpanId(null)}
+            className="relative w-full overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 sm:p-8 flex justify-center items-start min-h-[640px] max-h-[calc(100vh-210px)]"
+          >
+            {isLoadingSpans && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-zinc-900/90 text-white text-[11px] shadow-md">
+                Detectando textos y fuentes originales...
               </div>
+            )}
 
-              <div
-                onClick={handleCanvasClick}
-                className="relative w-full h-[620px] rounded-xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 overflow-hidden cursor-crosshair"
-              >
-                {pdfUrl && (
-                  <iframe
-                    src={`${pdfUrl}#page=${pageNumber}&toolbar=0&navpanes=0`}
-                    title="PDF"
-                    className="w-full h-full pointer-events-none bg-white"
-                  />
-                )}
+            <div
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setSelectedSpanId(null);
+                }
+              }}
+              className="relative inline-block shadow-2xl select-none rounded-sm"
+            >
+              {/* Hoja PDF con límites estrictos para el renderizado */}
+              <div className="relative overflow-hidden rounded-sm">
+                <canvas ref={canvasRef} className="block" />
 
-                <div className="absolute inset-0">
-                  {annotations
-                    .filter((a) => a.pageNumber === pageNumber)
-                    .map((ann) => (
+                {/* Zonas de texto interactivas sobre la hoja */}
+                <div className="absolute inset-0 overflow-hidden">
+                  {currentPageSpans.map((span) => {
+                    const isSelected = selectedSpanId === span.id;
+                    const isModified = span.text !== span.originalText;
+
+                    const bounds = computeExactGlyphBoundsPx(
+                      span,
+                      currentPageSpans.filter((s) => s.id !== span.id),
+                      pdfPageWidthPt,
+                      pdfPageHeightPt,
+                      canvasDisplayWidth,
+                      canvasDisplayHeight
+                    );
+
+                    const leftPct = (bounds.x0 / canvasDisplayWidth) * 100;
+                    const topPct = (bounds.y0 / canvasDisplayHeight) * 100;
+                    const widthPct = Math.max(
+                      2,
+                      ((bounds.x1 - bounds.x0) / canvasDisplayWidth) * 100
+                    );
+                    const heightPct = Math.max(
+                      1.4,
+                      ((bounds.y1 - bounds.y0) / canvasDisplayHeight) * 100
+                    );
+
+                    return (
                       <div
-                        key={ann.id}
+                        key={span.id}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedId(ann.id);
+                          setSelectedSpanId(span.id);
+                          setTimeout(() => {
+                            floatingInputRef.current?.focus({
+                              preventScroll: true,
+                            });
+                            floatingInputRef.current?.select();
+                          }, 15);
                         }}
                         style={{
-                          left: `${ann.xPercent}%`,
-                          top: `${ann.yPercent}%`,
-                          fontSize: `${ann.fontSize}px`,
-                          color: ann.color,
+                          left: `${leftPct}%`,
+                          top: `${topPct}%`,
+                          width: `${Math.min(widthPct, 99 - leftPct)}%`,
+                          height: `${heightPct}%`,
                         }}
-                        className={`absolute px-2 py-0.5 rounded bg-white/95 shadow border transition cursor-pointer select-none ${
-                          selectedId === ann.id
-                            ? 'border-zinc-900 ring-2 ring-zinc-900/20'
-                            : 'border-zinc-300'
+                        className={`absolute transition-all cursor-text rounded-[3px] ${
+                          isSelected
+                            ? 'z-20 ring-2 ring-sky-400 bg-sky-400/10 shadow-sm'
+                            : isModified
+                            ? 'z-10 ring-1 ring-amber-400/50 hover:ring-amber-400'
+                            : 'z-10 hover:ring-1 hover:ring-sky-400/70 hover:bg-sky-400/10'
                         }`}
-                      >
-                        <span className="font-medium whitespace-nowrap">
-                          {ann.text}
-                        </span>
-                      </div>
-                    ))}
+                      />
+                    );
+                  })}
                 </div>
               </div>
-            </div>
 
-            <div className="lg:col-span-4 space-y-4">
-              <div className="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-4">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
-                  <Type className="w-3.5 h-3.5" />
-                  Configurar texto a insertar
-                </h4>
-
-                <input
-                  type="text"
-                  value={newText}
-                  onChange={(e) => setNewText(e.target.value)}
-                  placeholder="Escribe el texto..."
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-500"
-                />
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-zinc-500">Tamaño (px)</label>
-                    <input
-                      type="number"
-                      min={8}
-                      max={72}
-                      value={fontSize}
-                      onChange={(e) => setFontSize(Number(e.target.value))}
-                      className="mt-1 w-full px-3 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs text-zinc-500">Color</label>
-                    <input
-                      type="color"
-                      value={color}
-                      onChange={(e) => setColor(e.target.value)}
-                      className="mt-1 h-8 w-full rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 cursor-pointer"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  onClick={addQuickSignature}
-                  className="w-full py-2 px-3 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition flex items-center justify-center gap-2"
+              {/* Editor Contextual Flotante (Popover elegante justo junto al texto seleccionado) */}
+              {selectedSpan && selectedBounds && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    left: `${Math.max(
+                      12,
+                      Math.min(
+                        canvasDisplayWidth - 340,
+                        selectedBounds.x0
+                      )
+                    )}px`,
+                    top:
+                      selectedBounds.y0 > 96
+                        ? `${selectedBounds.y0 - 84}px`
+                        : `${selectedBounds.y1 + 10}px`,
+                  }}
+                  className="absolute z-50 w-[328px] p-2.5 rounded-xl bg-zinc-900/95 dark:bg-zinc-900/95 backdrop-blur-md border border-zinc-700/90 shadow-2xl text-zinc-100 space-y-2 animate-in fade-in duration-150"
                 >
-                  <PenTool className="w-3.5 h-3.5" />
-                  Agregar sello de firma
-                </button>
-              </div>
-
-              <div className="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Elementos agregados ({annotations.length})
-                  </h4>
-                  {annotations.length > 0 && (
+                  {/* Fila 1: Input de edición directa + botón Confirmar */}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      ref={floatingInputRef}
+                      type="text"
+                      value={selectedSpan.text}
+                      onChange={(e) =>
+                        updateSpanText(selectedSpan.id, e.target.value)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') {
+                          setSelectedSpanId(null);
+                        }
+                      }}
+                      placeholder="Escribe el texto..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-sky-400 text-xs text-white focus:outline-none"
+                    />
                     <button
-                      onClick={() => setAnnotations([])}
-                      className="text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                      onClick={() => setSelectedSpanId(null)}
+                      title="Listo (Enter)"
+                      className="p-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold transition shrink-0"
                     >
-                      Limpiar
+                      <Check className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                </div>
-
-                {annotations.length === 0 ? (
-                  <p className="text-xs text-zinc-400 py-4 text-center">
-                    Aún no has agregado elementos en el documento.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                    {annotations.map((ann) => (
-                      <div
-                        key={ann.id}
-                        onClick={() => setSelectedId(ann.id)}
-                        className={`p-2 rounded-lg border text-xs flex items-center justify-between cursor-pointer transition ${
-                          selectedId === ann.id
-                            ? 'bg-zinc-100 dark:bg-zinc-800 border-zinc-400 dark:border-zinc-700 text-zinc-900 dark:text-white'
-                            : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300'
-                        }`}
-                      >
-                        <span className="truncate pr-2">{ann.text}</span>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeAnnotation(ann.id);
-                          }}
-                          className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
                   </div>
-                )}
-              </div>
+
+                  {/* Fila 2: Metadatos de fuente, selector de color y botón Restaurar */}
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 px-0.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-medium truncate max-w-[130px]"
+                        title={selectedSpan.fontName}
+                      >
+                        {selectedSpan.fontName.replace(/^[A-Z]{6}\+/, '')}
+                      </span>
+                      <span className="font-mono text-zinc-300">
+                        {selectedSpan.fontSize}pt
+                      </span>
+                      <label
+                        className="flex items-center gap-1 cursor-pointer hover:text-zinc-200"
+                        title="Cambiar color de letra"
+                      >
+                        <input
+                          type="color"
+                          value={selectedSpan.color}
+                          onChange={(e) =>
+                            updateSpanColor(selectedSpan.id, e.target.value)
+                          }
+                          className="w-3.5 h-3.5 rounded-full border border-zinc-500 cursor-pointer bg-transparent"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedSpan.text !== selectedSpan.originalText && (
+                        <button
+                          onClick={() => resetSpan(selectedSpan.id)}
+                          className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                          title={`Original: "${selectedSpan.originalText}"`}
+                        >
+                          <Undo2 className="w-3 h-3" />
+                          <span>Original</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setSelectedSpanId(null)}
+                        className="text-zinc-400 hover:text-zinc-200"
+                        title="Cerrar"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

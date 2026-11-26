@@ -1,31 +1,92 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost:8000/api/pdf';
-const HEALTH_URL = API_BASE_URL.replace('/api/pdf', '/health');
+const getApiBaseUrl = () =>
+  localStorage.getItem('editpdf_api_url') ||
+  import.meta.env.VITE_API_URL ||
+  'http://localhost:8000/api/pdf';
 
-export interface TextAnnotationPayload {
+export interface PdfTextSpan {
   id: string;
   pageNumber: number;
+  originalText: string;
+  text: string;
+  bbox: [number, number, number, number];
+  origin: [number, number];
   xPercent: number;
   yPercent: number;
-  text: string;
+  widthPercent: number;
+  heightPercent: number;
+  fontName: string;
   fontSize: number;
+  flags: number;
   color: string;
+}
+
+export interface ExtractedPdfPagesResponse {
+  totalPages: number;
+  embeddedFonts?: Record<string, string>;
+  pages: {
+    pageNumber: number;
+    width: number;
+    height: number;
+    spans: PdfTextSpan[];
+  }[];
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export const pdfApi = {
   async checkHealth(): Promise<boolean> {
     try {
-      const res = await fetch(HEALTH_URL);
+      const healthUrl = getApiBaseUrl().replace('/api/pdf', '/health');
+      const res = await fetch(healthUrl);
       return res.ok;
     } catch {
       return false;
     }
   },
 
+  async extractTextSpans(file: File): Promise<ExtractedPdfPagesResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const res = await fetch(`${getApiBaseUrl()}/extract-text`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new Error('No se pudo extraer la estructura de texto del PDF');
+    }
+    return res.json();
+  },
+
+  async edit(file: File, modifiedSpans: PdfTextSpan[]): Promise<Blob> {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('modifications', JSON.stringify(modifiedSpans));
+
+    const res = await fetch(`${getApiBaseUrl()}/edit`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || 'Error al guardar los cambios en el PDF');
+    }
+    return res.blob();
+  },
+
   async merge(files: File[]) {
     const formData = new FormData();
     files.forEach((f) => formData.append('files', f));
-    const res = await fetch(`${API_BASE_URL}/merge`, {
+    const res = await fetch(`${getApiBaseUrl()}/merge`, {
       method: 'POST',
       body: formData,
     });
@@ -51,7 +112,7 @@ export const pdfApi = {
     formData.append('bottom_percent', String(params.bottomPercent));
     formData.append('left_percent', String(params.leftPercent));
 
-    const res = await fetch(`${API_BASE_URL}/crop`, {
+    const res = await fetch(`${getApiBaseUrl()}/crop`, {
       method: 'POST',
       body: formData,
     });
@@ -59,22 +120,13 @@ export const pdfApi = {
     return res.json();
   },
 
-  async edit(file: File, annotations: TextAnnotationPayload[]) {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('annotations', JSON.stringify(annotations));
-
-    const res = await fetch(`${API_BASE_URL}/edit`, {
-      method: 'POST',
-      body: formData,
-    });
-    if (!res.ok) throw new Error('Error al aplicar ediciones al PDF');
-    return res.json();
-  },
-
   async convertToWord(
     file: File,
-    options: { preserveTables: boolean; extractImages: boolean; pageRange: string }
+    options: {
+      preserveTables: boolean;
+      extractImages: boolean;
+      pageRange: string;
+    }
   ) {
     const formData = new FormData();
     formData.append('file', file);
@@ -82,7 +134,7 @@ export const pdfApi = {
     formData.append('extract_images', String(options.extractImages));
     formData.append('page_range', options.pageRange);
 
-    const res = await fetch(`${API_BASE_URL}/to-word`, {
+    const res = await fetch(`${getApiBaseUrl()}/to-word`, {
       method: 'POST',
       body: formData,
     });
@@ -100,7 +152,7 @@ export const pdfApi = {
     formData.append('deskew', String(options.deskew));
     formData.append('enhance_contrast', String(options.enhanceContrast));
 
-    const res = await fetch(`${API_BASE_URL}/ocr`, {
+    const res = await fetch(`${getApiBaseUrl()}/ocr`, {
       method: 'POST',
       body: formData,
     });

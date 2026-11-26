@@ -1,7 +1,44 @@
 from typing import List
-from fastapi import APIRouter, UploadFile, File, Form
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi.responses import Response
+from app.services import pdf_service
 
 router = APIRouter()
+
+
+@router.post("/extract-text")
+async def extract_text_spans(file: UploadFile = File(...)):
+    """Extrae todos los bloques/líneas de texto del PDF con su fuente, tamaño, color y posición."""
+    try:
+        pdf_bytes = await file.read()
+        return pdf_service.extract_pdf_text_spans(pdf_bytes)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al extraer el texto del PDF: {str(e)}"
+        )
+
+
+@router.post("/edit")
+async def edit_pdf(
+    file: UploadFile = File(...),
+    modifications: str = Form("[]"),
+):
+    """Reemplaza el texto original del PDF por el texto modificado manteniendo fuente, tamaño y posición."""
+    try:
+        pdf_bytes = await file.read()
+        edited_bytes = pdf_service.apply_pdf_edits(pdf_bytes, modifications)
+        base_name = (file.filename or "documento.pdf").rsplit(".pdf", 1)[0]
+        download_name = f"{base_name}_editado.pdf"
+
+        return Response(
+            content=edited_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"'
+            },
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al editar el PDF: {str(e)}")
 
 
 @router.post("/merge")
@@ -33,19 +70,6 @@ async def crop_pdf(
             f"Recorte recibido para '{file.filename}' "
             f"(Márgenes: T:{top_percent}%, B:{bottom_percent}%, L:{left_percent}%, R:{right_percent}%)."
         ),
-    }
-
-
-@router.post("/edit")
-async def edit_pdf(
-    file: UploadFile = File(...),
-    annotations: str = Form("[]"),
-):
-    return {
-        "status": "ok",
-        "action": "edit",
-        "filename": file.filename,
-        "message": f"Ediciones aplicadas sobre '{file.filename}' en el motor PyMuPDF.",
     }
 
 
