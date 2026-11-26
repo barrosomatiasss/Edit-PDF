@@ -41,6 +41,25 @@ async def edit_pdf(
         raise HTTPException(status_code=500, detail=f"Error al editar el PDF: {str(e)}")
 
 
+@router.post("/preview-edit-page")
+async def preview_edited_page(
+    file: UploadFile = File(...),
+    page_number: int = Form(1),
+    modifications: str = Form("[]"),
+):
+    """Renderiza en alta definición con MuPDF (C++) la página con las ediciones aplicadas para previsualización exacta."""
+    try:
+        pdf_bytes = await file.read()
+        png_bytes = pdf_service.render_edited_page_preview(
+            pdf_bytes, page_number, modifications
+        )
+        return Response(content=png_bytes, media_type="image/png")
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al generar vista previa: {str(e)}"
+        )
+
+
 @router.post("/merge")
 async def merge_pdfs(
     files: List[UploadFile] = File(...),
@@ -147,16 +166,19 @@ async def run_ocr(
     language: str = Form("es"),
     deskew: bool = Form(True),
     enhance_contrast: bool = Form(True),
+    page_range: str = Form("all"),
 ):
-    return {
-        "status": "ok",
-        "action": "ocr",
-        "filename": file.filename,
-        "message": f"Reconocimiento OCR ({language.upper()}) completado para '{file.filename}'.",
-        "sample_text": (
-            f"[Motor RapidOCR + PyMuPDF]\n"
-            f"Documento procesado: {file.filename}\n"
-            f"Idioma: {language.upper()} | Deskew: {deskew} | Contraste: {enhance_contrast}\n\n"
-            f"Capa de texto buscable inyectada correctamente."
-        ),
-    }
+    """Ejecuta OCR con RapidOCR + PyMuPDF sobre el PDF, extrayendo el texto e inyectando una capa buscable."""
+    try:
+        pdf_bytes = await file.read()
+        return pdf_service.run_pdf_ocr(
+            pdf_bytes=pdf_bytes,
+            language=language,
+            deskew=deskew,
+            enhance_contrast=enhance_contrast,
+            page_range=page_range,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al ejecutar OCR en el PDF: {str(e)}"
+        )

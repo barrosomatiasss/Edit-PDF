@@ -31,6 +31,24 @@ export interface ExtractedPdfPagesResponse {
   }[];
 }
 
+export interface OcrPageResult {
+  pageNumber: number;
+  text: string;
+  wordCount: number;
+  confidence: number;
+}
+
+export interface OcrResultResponse {
+  status: string;
+  language: string;
+  totalPagesProcessed: number;
+  totalWords: number;
+  averageConfidence: number;
+  fullText: string;
+  pages: OcrPageResult[];
+  searchablePdfBase64?: string;
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -79,6 +97,26 @@ export const pdfApi = {
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(errText || 'Error al guardar los cambios en el PDF');
+    }
+    return res.blob();
+  },
+
+  async previewEditedPage(
+    file: File,
+    pageNumber: number,
+    modifiedSpans: PdfTextSpan[]
+  ): Promise<Blob> {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('page_number', String(pageNumber));
+    formData.append('modifications', JSON.stringify(modifiedSpans));
+
+    const res = await fetch(`${getApiBaseUrl()}/preview-edit-page`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new Error('No se pudo renderizar la vista previa vectorial');
     }
     return res.blob();
   },
@@ -163,19 +201,28 @@ export const pdfApi = {
 
   async runOcr(
     file: File,
-    options: { language: string; deskew: boolean; enhanceContrast: boolean }
-  ) {
+    options: {
+      language: string;
+      deskew: boolean;
+      enhanceContrast: boolean;
+      pageRange?: string;
+    }
+  ): Promise<OcrResultResponse> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('language', options.language);
     formData.append('deskew', String(options.deskew));
     formData.append('enhance_contrast', String(options.enhanceContrast));
+    formData.append('page_range', options.pageRange || 'all');
 
     const res = await fetch(`${getApiBaseUrl()}/ocr`, {
       method: 'POST',
       body: formData,
     });
-    if (!res.ok) throw new Error('Error al ejecutar OCR en el PDF');
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || 'Error al ejecutar OCR en el PDF');
+    }
     return res.json();
   },
 };

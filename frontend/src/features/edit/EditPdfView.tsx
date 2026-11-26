@@ -718,7 +718,39 @@ export function EditPdfView() {
       const bounds = computedBoundsMap.get(sp.id)!;
       drawReplacementTextOnCanvas(ctx, sp, bounds, canvas.width);
     }
+
+    // Solicitar en segundo plano (con debounce) el renderizado vectorial C++ nativo de MuPDF desde el backend
+    // para que el visor muestre el resultado 100% real del motor PDF.
+    if (!file) return;
+    let cancelled = false;
+    const pageMods = pageSpans.filter((s) => modifiedIds.has(s.id));
+
+    const timer = setTimeout(async () => {
+      try {
+        const pngBlob = await pdfApi.previewEditedPage(
+          file,
+          pageNumber,
+          pageMods
+        );
+        if (cancelled) return;
+        const bitmap = await createImageBitmap(pngBlob);
+        if (cancelled || !canvasRef.current) return;
+        const c = canvasRef.current;
+        const cCtx = c.getContext('2d');
+        if (cCtx) {
+          cCtx.drawImage(bitmap, 0, 0, c.width, c.height);
+        }
+      } catch {
+        // Si el backend no está disponible, se mantiene el renderizado local de alta precisión del canvas
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [
+    file,
     spans,
     pageNumber,
     pageRenderVersion,
