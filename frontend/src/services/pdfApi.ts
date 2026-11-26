@@ -61,16 +61,6 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
 }
 
 export const pdfApi = {
-  async checkHealth(): Promise<boolean> {
-    try {
-      const healthUrl = getApiBaseUrl().replace('/api/pdf', '/health');
-      const res = await fetch(healthUrl);
-      return res.ok;
-    } catch {
-      return false;
-    }
-  },
-
   async extractTextSpans(file: File): Promise<ExtractedPdfPagesResponse> {
     const formData = new FormData();
     formData.append('file', file);

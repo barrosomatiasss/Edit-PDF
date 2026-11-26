@@ -1,14 +1,30 @@
 import { app, BrowserWindow } from 'electron';
 import { exec } from 'child_process';
+import fs from 'fs';
 import path from 'path';
 
 let mainWindow: BrowserWindow | null = null;
 
 function ensureDockerBackendRunning() {
-  const rootDir = path.resolve(__dirname, '../..');
+  const candidates = [
+    process.cwd(),
+    path.resolve(__dirname, '../..'),
+    path.resolve(__dirname, '../../../..'),
+    path.resolve(path.dirname(app.getPath('exe')), '../../..'),
+    path.resolve(path.dirname(app.getPath('exe')), '../..'),
+  ];
+
+  const rootDir =
+    candidates.find((dir) => {
+      try {
+        return fs.existsSync(path.join(dir, 'docker-compose.yml'));
+      } catch {
+        return false;
+      }
+    }) || path.resolve(__dirname, '../..');
+
   exec('docker compose up -d', { cwd: rootDir }, (err) => {
     if (err) {
-      // Si Docker no está corriendo o ya está iniciado manualmente, continúa normalmente
       console.log('Nota: Backend Docker no iniciado automáticamente:', err.message);
     }
   });
@@ -24,7 +40,6 @@ function createWindow() {
     backgroundColor: '#09090b',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },

@@ -8,10 +8,6 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
-      - pdf_storage:/tmp/edit-pdf
     environment:
       - PYTHONUNBUFFERED=1
     restart: unless-stopped
-
-volumes:
-  pdf_storage:

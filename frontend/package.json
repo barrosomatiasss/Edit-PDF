@@ -3,38 +3,35 @@
   "private": true,
   "version": "0.1.0",
   "description": "Aplicación de escritorio para Windows de edición y procesamiento de PDF",
-  "author": "Edit-PDF Studio",
+  "author": "Edit-PDF",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && electron-builder",
-    "build:win": "tsc && vite build && electron-builder --win --x64",
+    "build": "tsc && vite build && node scripts/sync-build.cjs",
+    "build:win": "tsc && vite build && node scripts/sync-build.cjs",
     "preview": "vite preview"
   },
   "build": {
     "appId": "com.editpdf.studio",
     "productName": "Edit-PDF Studio",
+    "asar": false,
     "directories": {
       "output": "release"
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
     ],
     "win": {
+      "signAndEditExecutable": false,
       "target": [
-        "nsis",
-        "portable"
+        "dir"
       ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
     }
   },
   "dependencies": {
-    "edit-pdf-root": "file:..",
     "lucide-react": "^0.453.0",
     "pdfjs-dist": "^4.7.76",
     "react": "^18.3.1",

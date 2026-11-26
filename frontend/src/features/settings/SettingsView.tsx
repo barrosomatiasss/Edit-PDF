@@ -21,9 +21,6 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
       localStorage.getItem('editpdf_api_url') ||
       'http://localhost:8000/api/pdf'
   );
-  const [autoOpenOutput, setAutoOpenOutput] = useState(
-    () => localStorage.getItem('editpdf_auto_open') !== 'false'
-  );
   const [savedBanner, setSavedBanner] = useState(false);
 
   const handleSave = () => {
@@ -31,7 +28,6 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
     localStorage.setItem('editpdf_font_size', String(defaultFontSize));
     localStorage.setItem('editpdf_suffix', outputSuffix);
     localStorage.setItem('editpdf_api_url', apiUrl);
-    localStorage.setItem('editpdf_auto_open', String(autoOpenOutput));
     setSavedBanner(true);
     setTimeout(() => setSavedBanner(false), 3000);
   };
@@ -41,7 +37,6 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
     setDefaultFontSize(16);
     setOutputSuffix('_editado');
     setApiUrl('http://localhost:8000/api/pdf');
-    setAutoOpenOutput(true);
     onChangeTheme('dark');
     localStorage.clear();
   };
@@ -129,7 +124,7 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
 
           <div>
             <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              Tamaño de fuente inicial (Editor)
+              Tamaño de fuente inicial
             </label>
             <input
               type="number"
@@ -144,7 +139,7 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
 
         <div>
           <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-            Sufijo para archivos exportados
+            Sufijo para archivos editados
           </label>
           <input
             type="text"
@@ -154,16 +149,6 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
             className="mt-1.5 w-full px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none"
           />
         </div>
-
-        <label className="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-          <span>Descargar o abrir automáticamente el archivo al finalizar</span>
-          <input
-            type="checkbox"
-            checked={autoOpenOutput}
-            onChange={(e) => setAutoOpenOutput(e.target.checked)}
-            className="accent-zinc-900 dark:accent-zinc-200"
-          />
-        </label>
       </div>
 
       {/* Conexión con motor */}
