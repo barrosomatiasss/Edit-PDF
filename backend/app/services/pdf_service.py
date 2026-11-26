@@ -381,3 +381,55 @@ def merge_pdf_documents(
     merged_doc.close()
     return output_buffer.getvalue()
 
+
+def crop_pdf_document(
+    pdf_bytes: bytes,
+    apply_to_all: bool = True,
+    page_number: int = 1,
+    top_percent: float = 0.0,
+    right_percent: float = 0.0,
+    bottom_percent: float = 0.0,
+    left_percent: float = 0.0,
+) -> bytes:
+    """
+    Recorta una página o todas las páginas del documento PDF ajustando su CropBox
+    según los porcentajes (top, right, bottom, left) seleccionados visualmente por el usuario.
+    """
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    total_pages = len(doc)
+
+    top_p = max(0.0, min(85.0, float(top_percent)))
+    bottom_p = max(0.0, min(85.0, float(bottom_percent)))
+    left_p = max(0.0, min(85.0, float(left_percent)))
+    right_p = max(0.0, min(85.0, float(right_percent)))
+
+    if left_p + right_p >= 95.0 or top_p + bottom_p >= 95.0:
+        doc.close()
+        raise ValueError("El área de recorte seleccionada es demasiado pequeña.")
+
+    target_indices = (
+        list(range(total_pages))
+        if apply_to_all
+        else [max(0, min(total_pages - 1, int(page_number) - 1))]
+    )
+
+    for idx in target_indices:
+        page = doc[idx]
+        cb = page.cropbox
+        w = cb.width
+        h = cb.height
+
+        new_x0 = cb.x0 + (left_p / 100.0) * w
+        new_y0 = cb.y0 + (top_p / 100.0) * h
+        new_x1 = cb.x1 - (right_p / 100.0) * w
+        new_y1 = cb.y1 - (bottom_p / 100.0) * h
+
+        if new_x1 > new_x0 + 10 and new_y1 > new_y0 + 10:
+            page.set_cropbox(fitz.Rect(new_x0, new_y0, new_x1, new_y1))
+
+    output_buffer = io.BytesIO()
+    doc.save(output_buffer, garbage=4, deflate=True)
+    doc.close()
+    return output_buffer.getvalue()
+
+

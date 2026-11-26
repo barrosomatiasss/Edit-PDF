@@ -115,7 +115,7 @@ export const pdfApi = {
     rightPercent: number;
     bottomPercent: number;
     leftPercent: number;
-  }) {
+  }): Promise<Blob> {
     const formData = new FormData();
     formData.append('file', params.file);
     formData.append('apply_to_all', String(params.applyToAll));
@@ -129,8 +129,11 @@ export const pdfApi = {
       method: 'POST',
       body: formData,
     });
-    if (!res.ok) throw new Error('Error al recortar el PDF');
-    return res.json();
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || 'Error al recortar el PDF');
+    }
+    return res.blob();
   },
 
   async convertToWord(

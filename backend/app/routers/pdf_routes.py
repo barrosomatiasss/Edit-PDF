@@ -81,15 +81,32 @@ async def crop_pdf(
     bottom_percent: float = Form(0),
     left_percent: float = Form(0),
 ):
-    return {
-        "status": "ok",
-        "action": "crop",
-        "filename": file.filename,
-        "message": (
-            f"Recorte recibido para '{file.filename}' "
-            f"(Márgenes: T:{top_percent}%, B:{bottom_percent}%, L:{left_percent}%, R:{right_percent}%)."
-        ),
-    }
+    """Aplica el recorte de márgenes (CropBox) sobre una o todas las páginas del PDF y devuelve el archivo resultante."""
+    try:
+        pdf_bytes = await file.read()
+        cropped_bytes = pdf_service.crop_pdf_document(
+            pdf_bytes=pdf_bytes,
+            apply_to_all=apply_to_all,
+            page_number=page_number,
+            top_percent=top_percent,
+            right_percent=right_percent,
+            bottom_percent=bottom_percent,
+            left_percent=left_percent,
+        )
+        base_name = (file.filename or "documento.pdf").rsplit(".pdf", 1)[0]
+        download_name = f"{base_name}_recortado.pdf"
+
+        return Response(
+            content=cropped_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"'
+            },
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al recortar el PDF: {str(e)}"
+        )
 
 
 @router.post("/to-word")
