@@ -293,3 +293,91 @@ def apply_pdf_edits(pdf_bytes: bytes, modifications_json: str) -> bytes:
     doc.save(output_buffer, garbage=4, deflate=True)
     doc.close()
     return output_buffer.getvalue()
+
+
+def parse_page_selection(range_str: str, total_pages: int) -> list[int]:
+    """
+    Convierte una cadena de selección de páginas (ej. 'all', '', '1-3, 5', '2')
+    en una lista de índices de página base 0 válidos para PyMuPDF.
+    """
+    clean = (range_str or "").strip().lower()
+    if not clean or clean == "all":
+        return list(range(total_pages))
+
+    selected: list[int] = []
+    for part in clean.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            pieces = part.split("-", 1)
+            try:
+                start = max(1, int(pieces[0].strip()))
+                end = min(total_pages, int(pieces[1].strip()))
+                if start <= end:
+                    for p in range(start, end + 1):
+                        selected.append(p - 1)
+                else:
+                    for p in range(start, end - 1, -1):
+                        if 1 <= p <= total_pages:
+                            selected.append(p - 1)
+            except ValueError:
+                continue
+        else:
+            try:
+                p = int(part)
+                if 1 <= p <= total_pages:
+                    selected.append(p - 1)
+            except ValueError:
+                continue
+
+    return selected if selected else list(range(total_pages))
+
+
+def merge_pdf_documents(
+    files_bytes: list[bytes],
+    page_ranges_json: str = "[]",
+    rotations_json: str = "[]",
+) -> bytes:
+    """
+    Une múltiples documentos PDF en el orden exacto recibido usando PyMuPDF.
+    Soporta rangos de páginas personalizados y rotación opcional por cada documento.
+    """
+    try:
+        page_ranges = json.loads(page_ranges_json or "[]")
+    except Exception:
+        page_ranges = []
+
+    try:
+        rotations = json.loads(rotations_json or "[]")
+    except Exception:
+        rotations = []
+
+    merged_doc = fitz.open()
+
+    for idx, pdf_data in enumerate(files_bytes):
+        if not pdf_data:
+            continue
+        src_doc = fitz.open(stream=pdf_data, filetype="pdf")
+        total_src = len(src_doc)
+        if total_src == 0:
+            src_doc.close()
+            continue
+
+        range_spec = page_ranges[idx] if idx < len(page_ranges) else "all"
+        rotation_deg = int(rotations[idx]) if idx < len(rotations) else 0
+        selected_indices = parse_page_selection(str(range_spec), total_src)
+
+        for p_idx in selected_indices:
+            merged_doc.insert_pdf(src_doc, from_page=p_idx, to_page=p_idx)
+            if rotation_deg % 360 != 0:
+                last_page = merged_doc[-1]
+                last_page.set_rotation((last_page.rotation + rotation_deg) % 360)
+
+        src_doc.close()
+
+    output_buffer = io.BytesIO()
+    merged_doc.save(output_buffer, garbage=4, deflate=True)
+    merged_doc.close()
+    return output_buffer.getvalue()
+

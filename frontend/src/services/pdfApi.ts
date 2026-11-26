@@ -83,15 +83,28 @@ export const pdfApi = {
     return res.blob();
   },
 
-  async merge(files: File[]) {
+  async merge(
+    files: File[],
+    options?: { pageRanges?: string[]; rotations?: number[] }
+  ): Promise<Blob> {
     const formData = new FormData();
     files.forEach((f) => formData.append('files', f));
+    if (options?.pageRanges) {
+      formData.append('page_ranges', JSON.stringify(options.pageRanges));
+    }
+    if (options?.rotations) {
+      formData.append('rotations', JSON.stringify(options.rotations));
+    }
+
     const res = await fetch(`${getApiBaseUrl()}/merge`, {
       method: 'POST',
       body: formData,
     });
-    if (!res.ok) throw new Error('Error al unir los archivos PDF');
-    return res.json();
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || 'Error al unir los archivos PDF');
+    }
+    return res.blob();
   },
 
   async crop(params: {

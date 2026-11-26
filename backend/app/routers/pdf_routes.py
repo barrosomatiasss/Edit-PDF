@@ -42,14 +42,33 @@ async def edit_pdf(
 
 
 @router.post("/merge")
-async def merge_pdfs(files: List[UploadFile] = File(...)):
-    filenames = [f.filename for f in files]
-    return {
-        "status": "ok",
-        "action": "merge",
-        "files_received": filenames,
-        "message": f"Se recibieron {len(filenames)} archivos PDF listos para unir en el motor Python.",
-    }
+async def merge_pdfs(
+    files: List[UploadFile] = File(...),
+    page_ranges: str = Form("[]"),
+    rotations: str = Form("[]"),
+):
+    """Combina múltiples archivos PDF en uno solo respetando orden, rangos de página y rotación."""
+    if len(files) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes enviar al menos 2 archivos PDF para unir.",
+        )
+    try:
+        files_bytes = [await f.read() for f in files]
+        merged_bytes = pdf_service.merge_pdf_documents(
+            files_bytes, page_ranges, rotations
+        )
+        return Response(
+            content=merged_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="documento_unido.pdf"'
+            },
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al unir los archivos PDF: {str(e)}"
+        )
 
 
 @router.post("/crop")
