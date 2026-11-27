@@ -1,18 +1,48 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Sidebar, ToolId } from './components/Sidebar';
+import { TitleBar } from './components/TitleBar';
+import { ToastContainer, ToastMessage } from './components/Toast';
+import { HomePdfView } from './features/home/HomePdfView';
 import { EditPdfView } from './features/edit/EditPdfView';
 import { MergePdfView } from './features/merge/MergePdfView';
 import { CropPdfView } from './features/crop/CropPdfView';
 import { PdfToWordView } from './features/to-word/PdfToWordView';
 import { OcrPdfView } from './features/ocr/OcrPdfView';
 import { SettingsView } from './features/settings/SettingsView';
+import {
+  RecentPdfRecord,
+  loadRecentPdfs,
+  saveRecentPdf,
+  removeRecentPdf,
+  clearAllRecentPdfs,
+} from './services/recentPdfsStore';
+
+export interface SharedWorkspaceProps {
+  sharedFile: File | null;
+  showSharedPrompt: boolean;
+  directLaunchFile?: File | null;
+  onConsumeDirectLaunch?: () => void;
+  onUpdateSharedFile: (file: File | null) => void;
+  onDismissSharedPrompt: () => void;
+  onNotify: (type: 'success' | 'error', text: string) => void;
+}
 
 export default function App() {
-  const [activeTool, setActiveTool] = useState<ToolId>('edit');
+  const [activeTool, setActiveTool] = useState<ToolId>('home');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('editpdf_theme');
     return saved === 'light' || saved === 'dark' ? saved : 'dark';
   });
+
+  // Estado compartido del último PDF abierto y lista persistente de PDFs recientes
+  const [sharedFile, setSharedFile] = useState<File | null>(null);
+  const [showSharedPrompt, setShowSharedPrompt] = useState<boolean>(true);
+  const [directLaunchFile, setDirectLaunchFile] = useState<File | null>(null);
+  const [recentFiles, setRecentFiles] = useState<RecentPdfRecord[]>([]);
+  const [activeViewerFile, setActiveViewerFile] = useState<File | null>(null);
+
+  // Notificaciones Toast flotantes
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -22,33 +52,141 @@ export default function App() {
       root.classList.remove('dark');
     }
     localStorage.setItem('editpdf_theme', theme);
+    window.electronAPI?.setTheme(theme);
   }, [theme]);
+
+  // Cargar historial de PDFs recientes desde IndexedDB al iniciar
+  useEffect(() => {
+    loadRecentPdfs().then((records) => {
+      setRecentFiles(records);
+    });
+  }, []);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  return (
-    <div className="h-screen w-screen overflow-hidden flex bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors">
-      <Sidebar
-        activeTool={activeTool}
-        onSelectTool={setActiveTool}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
+  const handleUpdateSharedFile = useCallback((file: File | null) => {
+    if (file) {
+      setSharedFile(file);
+      setShowSharedPrompt(true);
+      saveRecentPdf(file).then((updated) => {
+        setRecentFiles(updated);
+      });
+    }
+  }, []);
 
-      <main className="flex-1 overflow-y-auto p-8 bg-zinc-50 dark:bg-zinc-950 transition-colors">
-        <div className="max-w-5xl mx-auto">
-          {activeTool === 'edit' && <EditPdfView />}
-          {activeTool === 'merge' && <MergePdfView />}
-          {activeTool === 'crop' && <CropPdfView />}
-          {activeTool === 'to-word' && <PdfToWordView />}
-          {activeTool === 'ocr' && <OcrPdfView />}
-          {activeTool === 'settings' && (
-            <SettingsView theme={theme} onChangeTheme={setTheme} />
-          )}
-        </div>
-      </main>
+  const handleAddRecentFiles = useCallback(async (files: File[]) => {
+    let latest: RecentPdfRecord[] = [];
+    for (const file of files) {
+      setSharedFile(file);
+      setShowSharedPrompt(true);
+      latest = await saveRecentPdf(file);
+    }
+    if (latest.length > 0) {
+      setRecentFiles(latest);
+    }
+  }, []);
+
+  const handleRemoveRecentFile = useCallback(async (id: string) => {
+    const updated = await removeRecentPdf(id);
+    setRecentFiles(updated);
+  }, []);
+
+  const handleClearRecentFiles = useCallback(async () => {
+    await clearAllRecentPdfs();
+    setRecentFiles([]);
+  }, []);
+
+  const handleSendToTool = useCallback(
+    (tool: Exclude<ToolId, 'home' | 'settings'>, file: File) => {
+      setSharedFile(file);
+      setShowSharedPrompt(true);
+      setDirectLaunchFile(file);
+      saveRecentPdf(file).then((updated) => setRecentFiles(updated));
+      setActiveTool(tool);
+    },
+    []
+  );
+
+  const handleConsumeDirectLaunch = useCallback(() => {
+    setDirectLaunchFile(null);
+  }, []);
+
+  const handleDismissSharedPrompt = useCallback(() => {
+    setShowSharedPrompt(false);
+  }, []);
+
+  const handleNotify = useCallback((type: 'success' | 'error', text: string) => {
+    setToasts((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), type, text },
+    ]);
+  }, []);
+
+  const handleDismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const workspaceProps: SharedWorkspaceProps = {
+    sharedFile,
+    showSharedPrompt,
+    directLaunchFile,
+    onConsumeDirectLaunch: handleConsumeDirectLaunch,
+    onUpdateSharedFile: handleUpdateSharedFile,
+    onDismissSharedPrompt: handleDismissSharedPrompt,
+    onNotify: handleNotify,
+  };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors">
+      {/* Barra de título limpia sin nombre de archivo */}
+      <TitleBar />
+
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <Sidebar
+          activeTool={activeTool}
+          onSelectTool={(tool) => {
+            if (tool === 'home') {
+              setActiveViewerFile(null);
+            }
+            setActiveTool(tool);
+          }}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+
+        <main className="flex-1 overflow-y-auto p-5 sm:p-6 bg-zinc-50 dark:bg-zinc-950 transition-colors">
+          <div className="max-w-5xl mx-auto">
+            {activeTool === 'home' && (
+              <HomePdfView
+                recentFiles={recentFiles}
+                activeViewerFile={activeViewerFile}
+                onSetViewerFile={setActiveViewerFile}
+                onAddRecentFiles={handleAddRecentFiles}
+                onRemoveRecentFile={handleRemoveRecentFile}
+                onClearRecentFiles={handleClearRecentFiles}
+                onSendToTool={handleSendToTool}
+              />
+            )}
+            {activeTool === 'edit' && <EditPdfView {...workspaceProps} />}
+            {activeTool === 'merge' && <MergePdfView {...workspaceProps} />}
+            {activeTool === 'crop' && <CropPdfView {...workspaceProps} />}
+            {activeTool === 'to-word' && <PdfToWordView {...workspaceProps} />}
+            {activeTool === 'ocr' && <OcrPdfView {...workspaceProps} />}
+            {activeTool === 'settings' && (
+              <SettingsView
+                theme={theme}
+                onChangeTheme={setTheme}
+                onNotify={handleNotify}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Notificaciones Toast Flotantes (esquina inferior derecha) */}
+      <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </div>
   );
 }

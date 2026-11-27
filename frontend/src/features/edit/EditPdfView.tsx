@@ -3,8 +3,6 @@ import {
   FileText,
   RotateCcw,
   Download,
-  CheckCircle2,
-  AlertCircle,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -14,10 +12,14 @@ import {
   Check,
   X,
   Replace,
+  LayoutGrid,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileDropzone, formatFileSize } from '../../components/FileDropzone';
+import { PageThumbnailsDrawer } from '../../components/PageThumbnailsDrawer';
+import { SharedFilePrompt } from '../../components/SharedFilePrompt';
+import { SharedWorkspaceProps } from '../../App';
 import {
   pdfApi,
   PdfTextSpan,
@@ -403,8 +405,114 @@ function drawReplacementTextOnCanvas(
   ctx.restore();
 }
 
-export function EditPdfView() {
+async function extractPageSpansWithPdfJs(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  pageNumber: number
+): Promise<PdfTextSpan[]> {
+  const page = await pdfDoc.getPage(pageNumber);
+  const vp = page.getViewport({ scale: 1.0 });
+  const content = await page.getTextContent();
+
+  const rawItems: {
+    str: string;
+    x0: number;
+    x1: number;
+    topY: number;
+    botY: number;
+    baselineY: number;
+    fontHeight: number;
+    fontName: string;
+  }[] = [];
+
+  for (const item of content.items) {
+    if (!('str' in item) || !item.str.trim()) continue;
+    const tx = item.transform;
+    const fontHeight =
+      Math.round(Math.hypot(tx[2], tx[3]) * 100) / 100 ||
+      item.height ||
+      12;
+    const x0 = tx[4];
+    const baselineY = vp.height - tx[5];
+    const topY = baselineY - fontHeight * 0.85;
+    const width = item.width || item.str.length * (fontHeight * 0.55);
+    const botY = baselineY + fontHeight * 0.22;
+
+    rawItems.push({
+      str: item.str,
+      x0,
+      x1: x0 + width,
+      topY,
+      botY,
+      baselineY,
+      fontHeight,
+      fontName: item.fontName || 'Helvetica',
+    });
+  }
+
+  const mergedLines: typeof rawItems = [];
+  for (const curr of rawItems) {
+    const prev = mergedLines[mergedLines.length - 1];
+    if (
+      prev &&
+      Math.abs(curr.baselineY - prev.baselineY) < curr.fontHeight * 0.25 &&
+      Math.abs(curr.fontHeight - prev.fontHeight) < 2.0 &&
+      curr.x0 >= prev.x0 - 5
+    ) {
+      const gap = curr.x0 - prev.x1;
+      const needsSpace =
+        gap > curr.fontHeight * 0.15 &&
+        !prev.str.endsWith(' ') &&
+        !curr.str.startsWith(' ');
+      prev.str = prev.str + (needsSpace ? ' ' : '') + curr.str;
+      prev.x0 = Math.min(prev.x0, curr.x0);
+      prev.x1 = Math.max(prev.x1, curr.x1);
+      prev.topY = Math.min(prev.topY, curr.topY);
+      prev.botY = Math.max(prev.botY, curr.botY);
+    } else {
+      mergedLines.push({ ...curr });
+    }
+  }
+
+  return mergedLines.map((line, idx) => {
+    const w = line.x1 - line.x0;
+    const h = line.botY - line.topY;
+    return {
+      id: `p${pageNumber}_s${idx + 1}`,
+      pageNumber,
+      originalText: line.str,
+      text: line.str,
+      bbox: [line.x0, line.topY, line.x1, line.botY],
+      origin: [line.x0, line.baselineY],
+      xPercent: (line.x0 / vp.width) * 100,
+      yPercent: (line.topY / vp.height) * 100,
+      widthPercent: (w / vp.width) * 100,
+      heightPercent: (h / vp.height) * 100,
+      fontName: line.fontName,
+      fontSize: line.fontHeight,
+      flags: 0,
+      color: '#000000',
+    };
+  });
+}
+
+export function EditPdfView({
+  sharedFile,
+  showSharedPrompt,
+  directLaunchFile,
+  onConsumeDirectLaunch,
+  onUpdateSharedFile,
+  onDismissSharedPrompt,
+  onNotify,
+}: SharedWorkspaceProps) {
   const [file, setFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (directLaunchFile) {
+      setFile(directLaunchFile);
+      onConsumeDirectLaunch?.();
+    }
+  }, [directLaunchFile, onConsumeDirectLaunch]);
+
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [totalPages, setTotalPages] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
@@ -418,6 +526,7 @@ export function EditPdfView() {
 
   const [spans, setSpans] = useState<PdfTextSpan[]>([]);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+  const [showThumbnails, setShowThumbnails] = useState(false);
 
   // Panel desplegable opcional de Buscar y reemplazar
   const [showFindBar, setShowFindBar] = useState(false);
@@ -426,15 +535,20 @@ export function EditPdfView() {
 
   const [isLoadingSpans, setIsLoadingSpans] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const viewerContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const baseImageDataRef = useRef<ImageData | null>(null);
   const floatingInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Cargar PDF y extraer bloques de texto
+  const selectFile = (newFile: File | null) => {
+    setFile(newFile);
+    if (newFile) {
+      onUpdateSharedFile(newFile);
+    }
+  };
+
+  // Cargar PDF e inmediatamente habilitar la edición con extracción local rápida + sincronización en segundo plano
   useEffect(() => {
     if (!file) {
       setPdfDoc(null);
@@ -450,7 +564,6 @@ export function EditPdfView() {
 
     const loadDocumentAndText = async () => {
       setIsLoadingSpans(true);
-      setErrorMessage(null);
       try {
         const arrayBuffer = await file.arrayBuffer();
         const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
@@ -462,112 +575,55 @@ export function EditPdfView() {
         setPageNumber(1);
         setZoomFactor(1.0);
 
+        // 1. Extraer instantáneamente la página 1 en local para que el usuario pueda editar sin esperar
+        const firstPageSpans = await extractPageSpansWithPdfJs(loadedDoc, 1);
+        if (!cancelled) {
+          setSpans(firstPageSpans);
+          setIsLoadingSpans(false);
+        }
+
+        // 2. En segundo plano, pedir los metadatos exactos de fuentes al backend (o completar el resto de páginas con PDF.js)
         try {
           const extracted = await pdfApi.extractTextSpans(file);
           if (!cancelled) {
             await registerEmbeddedPdfFonts(extracted.embeddedFonts);
-            const allSpans = extracted.pages.flatMap((p) => p.spans);
-            setSpans(allSpans);
-            setIsLoadingSpans(false);
-            return;
-          }
-        } catch {
-          const fallbackSpans: PdfTextSpan[] = [];
-          for (let p = 1; p <= loadedDoc.numPages; p++) {
-            const page = await loadedDoc.getPage(p);
-            const vp = page.getViewport({ scale: 1.0 });
-            const content = await page.getTextContent();
-
-            const rawItems: {
-              str: string;
-              x0: number;
-              x1: number;
-              topY: number;
-              botY: number;
-              baselineY: number;
-              fontHeight: number;
-              fontName: string;
-            }[] = [];
-
-            for (const item of content.items) {
-              if (!('str' in item) || !item.str.trim()) continue;
-              const tx = item.transform;
-              const fontHeight =
-                Math.round(Math.hypot(tx[2], tx[3]) * 100) / 100 ||
-                item.height ||
-                12;
-              const x0 = tx[4];
-              const baselineY = vp.height - tx[5];
-              const topY = baselineY - fontHeight * 0.85;
-              const width = item.width || item.str.length * (fontHeight * 0.55);
-              const botY = baselineY + fontHeight * 0.22;
-
-              rawItems.push({
-                str: item.str,
-                x0,
-                x1: x0 + width,
-                topY,
-                botY,
-                baselineY,
-                fontHeight,
-                fontName: item.fontName || 'Helvetica',
-              });
-            }
-
-            const mergedLines: typeof rawItems = [];
-            for (const curr of rawItems) {
-              const prev = mergedLines[mergedLines.length - 1];
-              if (
-                prev &&
-                Math.abs(curr.baselineY - prev.baselineY) <
-                  curr.fontHeight * 0.25 &&
-                Math.abs(curr.fontHeight - prev.fontHeight) < 2.0 &&
-                curr.x0 >= prev.x0 - 5
-              ) {
-                const gap = curr.x0 - prev.x1;
-                const needsSpace =
-                  gap > curr.fontHeight * 0.15 &&
-                  !prev.str.endsWith(' ') &&
-                  !curr.str.startsWith(' ');
-                prev.str = prev.str + (needsSpace ? ' ' : '') + curr.str;
-                prev.x0 = Math.min(prev.x0, curr.x0);
-                prev.x1 = Math.max(prev.x1, curr.x1);
-                prev.topY = Math.min(prev.topY, curr.topY);
-                prev.botY = Math.max(prev.botY, curr.botY);
-              } else {
-                mergedLines.push({ ...curr });
-              }
-            }
-
-            mergedLines.forEach((line, idx) => {
-              const w = line.x1 - line.x0;
-              const h = line.botY - line.topY;
-              fallbackSpans.push({
-                id: `p${p}_s${idx + 1}`,
-                pageNumber: p,
-                originalText: line.str,
-                text: line.str,
-                bbox: [line.x0, line.topY, line.x1, line.botY],
-                origin: [line.x0, line.baselineY],
-                xPercent: (line.x0 / vp.width) * 100,
-                yPercent: (line.topY / vp.height) * 100,
-                widthPercent: (w / vp.width) * 100,
-                heightPercent: (h / vp.height) * 100,
-                fontName: line.fontName,
-                fontSize: line.fontHeight,
-                flags: 0,
-                color: '#000000',
+            const backendSpans = extracted.pages.flatMap((p) => p.spans);
+            // Preservar cualquier cambio que el usuario ya haya hecho en la página 1 mientras cargaba
+            setSpans((prev) => {
+              const userEditedMap = new Map(
+                prev
+                  .filter((s) => s.text !== s.originalText)
+                  .map((s) => [`${s.pageNumber}__${s.originalText}`, s.text])
+              );
+              return backendSpans.map((bs) => {
+                const editedText = userEditedMap.get(
+                  `${bs.pageNumber}__${bs.originalText}`
+                );
+                return editedText !== undefined
+                  ? { ...bs, text: editedText }
+                  : bs;
               });
             });
           }
+        } catch {
+          const allLocalSpans: PdfTextSpan[] = [...firstPageSpans];
+          for (let p = 2; p <= loadedDoc.numPages; p++) {
+            if (cancelled) return;
+            const pSpans = await extractPageSpansWithPdfJs(loadedDoc, p);
+            allLocalSpans.push(...pSpans);
+          }
           if (!cancelled) {
-            setSpans(fallbackSpans);
+            setSpans((prev) => {
+              const page1Current = prev.filter((s) => s.pageNumber === 1);
+              const otherPages = allLocalSpans.filter((s) => s.pageNumber !== 1);
+              return [...page1Current, ...otherPages];
+            });
           }
         }
       } catch (err) {
         console.error(err);
         if (!cancelled) {
-          setErrorMessage('No se pudo leer el archivo PDF.');
+          onNotify('error', 'No se pudo leer el archivo PDF.');
         }
       } finally {
         if (!cancelled) {
@@ -582,7 +638,7 @@ export function EditPdfView() {
     };
   }, [file]);
 
-  // Renderizar la página original en el canvas
+  // Renderizar la página actual en el canvas
   useEffect(() => {
     if (!pdfDoc || !canvasRef.current) return;
     let renderTask: pdfjsLib.RenderTask | null = null;
@@ -719,8 +775,6 @@ export function EditPdfView() {
       drawReplacementTextOnCanvas(ctx, sp, bounds, canvas.width);
     }
 
-    // Solicitar en segundo plano (con debounce) el renderizado vectorial C++ nativo de MuPDF desde el backend
-    // para que el visor muestre el resultado 100% real del motor PDF.
     if (!file) return;
     let cancelled = false;
     const pageMods = pageSpans.filter((s) => modifiedIds.has(s.id));
@@ -741,7 +795,7 @@ export function EditPdfView() {
           cCtx.drawImage(bitmap, 0, 0, c.width, c.height);
         }
       } catch {
-        // Si el backend no está disponible, se mantiene el renderizado local de alta precisión del canvas
+        // Fallback al renderizado local en canvas
       }
     }, 320);
 
@@ -762,14 +816,12 @@ export function EditPdfView() {
     setSpans((prev) =>
       prev.map((s) => (s.id === id ? { ...s, text: newText } : s))
     );
-    setStatusMessage(null);
   };
 
   const updateSpanColor = (id: string, newColor: string) => {
     setSpans((prev) =>
       prev.map((s) => (s.id === id ? { ...s, color: newColor } : s))
     );
-    setStatusMessage(null);
   };
 
   const resetSpan = (id: string) => {
@@ -791,24 +843,24 @@ export function EditPdfView() {
       })
     );
     if (count > 0) {
-      setStatusMessage(
+      onNotify(
+        'success',
         `Se reemplazó "${findText}" por "${replaceText}" en ${count} línea(s).`
       );
       setShowFindBar(false);
     } else {
-      setErrorMessage(`No se encontró "${findText}" en el documento.`);
+      onNotify('error', `No se encontró "${findText}" en el documento.`);
     }
   };
 
   const modifiedSpans = spans.filter((s) => s.text !== s.originalText);
+  const modifiedPagesSet = new Set(modifiedSpans.map((s) => s.pageNumber));
   const currentPageSpans = spans.filter((s) => s.pageNumber === pageNumber);
   const selectedSpan = spans.find((s) => s.id === selectedSpanId) || null;
 
   const handleSavePdf = async () => {
     if (!file || modifiedSpans.length === 0) return;
     setIsSaving(true);
-    setStatusMessage(null);
-    setErrorMessage(null);
 
     try {
       const editedBlob = await pdfApi.edit(file, modifiedSpans);
@@ -817,13 +869,14 @@ export function EditPdfView() {
       const outName = `${baseName}${suffix}.pdf`;
 
       triggerBlobDownload(editedBlob, outName);
-      setStatusMessage(`Cambios aplicados y descargados en "${outName}".`);
+      onNotify('success', `Cambios aplicados y descargados en "${outName}".`);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
           ? err.message
           : 'Error de conexión con el motor Python.';
-      setErrorMessage(
+      onNotify(
+        'error',
         `No se pudo guardar el PDF (${msg}). Verifica que el contenedor Docker esté activo.`
       );
     } finally {
@@ -831,7 +884,57 @@ export function EditPdfView() {
     }
   };
 
-  // Calcular coordenadas del editor contextual flotante sobre la página para el texto seleccionado
+  // Atajos de teclado nativos: Ctrl+Z (Deshacer), Ctrl+S (Guardar), Ctrl+F (Buscar), Flechas (Paginación)
+  useEffect(() => {
+    if (!file) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isInputFocused = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (modifiedSpans.length > 0 && !isSaving) {
+          handleSavePdf();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowFindBar((v) => !v);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isInputFocused) {
+        e.preventDefault();
+        if (selectedSpan && selectedSpan.text !== selectedSpan.originalText) {
+          resetSpan(selectedSpan.id);
+          onNotify('success', 'Se restauró el texto seleccionado a su valor original.');
+        } else if (modifiedSpans.length > 0) {
+          const lastMod = modifiedSpans[modifiedSpans.length - 1];
+          resetSpan(lastMod.id);
+          onNotify('success', `Se deshizo el cambio en "${lastMod.originalText}".`);
+        }
+        return;
+      }
+
+      if (!isInputFocused) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setSelectedSpanId(null);
+          setPageNumber((p) => Math.max(1, p - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setSelectedSpanId(null);
+          setPageNumber((p) => Math.min(totalPages, p + 1));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [file, modifiedSpans, isSaving, selectedSpan, totalPages]);
+
   let selectedBounds: GlyphBoundsPx | null = null;
   if (selectedSpan && selectedSpan.pageNumber === pageNumber) {
     selectedBounds = computeExactGlyphBoundsPx(
@@ -856,26 +959,43 @@ export function EditPdfView() {
       </div>
 
       {!file ? (
-        <FileDropzone
-          onFilesSelected={(files) => {
-            setFile(files[0]);
-            setStatusMessage(null);
-            setErrorMessage(null);
-          }}
-          title="Selecciona o arrastra el archivo PDF cuyo texto deseas modificar"
-          subtitle="Edición directa sobre la hoja conservando fondos de color, fuentes y tamaños originales"
-        />
+        <div className="space-y-3">
+          <SharedFilePrompt
+            sharedFile={sharedFile}
+            visible={showSharedPrompt}
+            onUseFile={(f) => selectFile(f)}
+            onDismiss={onDismissSharedPrompt}
+          />
+          <FileDropzone
+            onFilesSelected={(files) => selectFile(files[0])}
+            title="Selecciona o arrastra el archivo PDF cuyo texto deseas modificar"
+            subtitle="Edición directa sobre la hoja conservando fondos de color, fuentes y tamaños originales"
+          />
+        </div>
       ) : (
         <div className="space-y-3">
           {/* Barra de herramientas unificada tipo Studio */}
           <div className="p-2.5 px-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            {/* Archivo activo */}
+            {/* Archivo activo + botón Miniaturas */}
             <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                onClick={() => setShowThumbnails((v) => !v)}
+                className={`p-2 rounded-xl border transition flex items-center gap-1.5 text-xs font-medium ${
+                  showThumbnails
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+                title="Mostrar / ocultar miniaturas de páginas"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span className="hidden md:inline">Páginas</span>
+              </button>
+
               <div className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[200px]">
+                <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate max-w-[180px]">
                   {file.name}
                 </h3>
                 <p className="text-[11px] text-zinc-500">
@@ -980,11 +1100,9 @@ export function EditPdfView() {
 
               <button
                 onClick={() => {
-                  setFile(null);
+                  selectFile(null);
                   setSpans([]);
                   setSelectedSpanId(null);
-                  setStatusMessage(null);
-                  setErrorMessage(null);
                 }}
                 className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
               >
@@ -995,6 +1113,7 @@ export function EditPdfView() {
               <button
                 onClick={handleSavePdf}
                 disabled={isSaving || modifiedSpans.length === 0}
+                title="Guardar y descargar PDF (Ctrl+S)"
                 className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 disabled:opacity-40 transition flex items-center gap-1.5 shadow-sm"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1007,7 +1126,7 @@ export function EditPdfView() {
             </div>
           </div>
 
-          {/* Barra desplegable de Buscar y Reemplazar (solo cuando se activa) */}
+          {/* Barra desplegable de Buscar y Reemplazar (solo cuando se activa o con Ctrl+F) */}
           {showFindBar && (
             <div className="p-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-1">
@@ -1044,196 +1163,195 @@ export function EditPdfView() {
             </div>
           )}
 
-          {statusMessage && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* Lienzo Principal Centrado a Pantalla Completa */}
-          <div
-            ref={viewerContainerRef}
-            onClick={() => setSelectedSpanId(null)}
-            className="relative w-full overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 sm:p-8 flex justify-center items-start min-h-[640px] max-h-[calc(100vh-210px)]"
-          >
-            {isLoadingSpans && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-zinc-900/90 text-white text-[11px] shadow-md">
-                Detectando textos y fuentes originales...
-              </div>
+          {/* Área de Trabajo: Panel opcional de Miniaturas + Lienzo Principal de Página */}
+          <div className="flex gap-3 items-start">
+            {showThumbnails && (
+              <PageThumbnailsDrawer
+                pdfDoc={pdfDoc}
+                currentPage={pageNumber}
+                onSelectPage={(p) => {
+                  setSelectedSpanId(null);
+                  setPageNumber(p);
+                }}
+                onClose={() => setShowThumbnails(false)}
+                modifiedPages={modifiedPagesSet}
+              />
             )}
 
             <div
-              onClick={(e) => {
-                if (e.target === e.currentTarget) {
-                  setSelectedSpanId(null);
-                }
-              }}
-              className="relative inline-block shadow-2xl select-none rounded-sm"
+              ref={viewerContainerRef}
+              onClick={() => setSelectedSpanId(null)}
+              className="relative flex-1 overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 sm:p-8 flex justify-center items-start h-[calc(100vh-232px)] min-h-[380px]"
             >
-              {/* Hoja PDF con límites estrictos para el renderizado */}
-              <div className="relative overflow-hidden rounded-sm">
-                <canvas ref={canvasRef} className="block" />
-
-                {/* Zonas de texto interactivas sobre la hoja */}
-                <div className="absolute inset-0 overflow-hidden">
-                  {currentPageSpans.map((span) => {
-                    const isSelected = selectedSpanId === span.id;
-                    const isModified = span.text !== span.originalText;
-
-                    const bounds = computeExactGlyphBoundsPx(
-                      span,
-                      currentPageSpans.filter((s) => s.id !== span.id),
-                      pdfPageWidthPt,
-                      pdfPageHeightPt,
-                      canvasDisplayWidth,
-                      canvasDisplayHeight
-                    );
-
-                    const leftPct = (bounds.x0 / canvasDisplayWidth) * 100;
-                    const topPct = (bounds.y0 / canvasDisplayHeight) * 100;
-                    const widthPct = Math.max(
-                      2,
-                      ((bounds.x1 - bounds.x0) / canvasDisplayWidth) * 100
-                    );
-                    const heightPct = Math.max(
-                      1.4,
-                      ((bounds.y1 - bounds.y0) / canvasDisplayHeight) * 100
-                    );
-
-                    return (
-                      <div
-                        key={span.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedSpanId(span.id);
-                          setTimeout(() => {
-                            floatingInputRef.current?.focus({
-                              preventScroll: true,
-                            });
-                            floatingInputRef.current?.select();
-                          }, 15);
-                        }}
-                        style={{
-                          left: `${leftPct}%`,
-                          top: `${topPct}%`,
-                          width: `${Math.min(widthPct, 99 - leftPct)}%`,
-                          height: `${heightPct}%`,
-                        }}
-                        className={`absolute transition-all cursor-text rounded-[3px] ${
-                          isSelected
-                            ? 'z-20 ring-2 ring-sky-400 bg-sky-400/10 shadow-sm'
-                            : isModified
-                            ? 'z-10 ring-1 ring-amber-400/50 hover:ring-amber-400'
-                            : 'z-10 hover:ring-1 hover:ring-sky-400/70 hover:bg-sky-400/10'
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Editor Contextual Flotante (Popover elegante justo junto al texto seleccionado) */}
-              {selectedSpan && selectedBounds && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    left: `${Math.max(
-                      12,
-                      Math.min(
-                        canvasDisplayWidth - 340,
-                        selectedBounds.x0
-                      )
-                    )}px`,
-                    top:
-                      selectedBounds.y0 > 96
-                        ? `${selectedBounds.y0 - 84}px`
-                        : `${selectedBounds.y1 + 10}px`,
-                  }}
-                  className="absolute z-50 w-[328px] p-2.5 rounded-xl bg-zinc-900/95 dark:bg-zinc-900/95 backdrop-blur-md border border-zinc-700/90 shadow-2xl text-zinc-100 space-y-2 animate-in fade-in duration-150"
-                >
-                  {/* Fila 1: Input de edición directa + botón Confirmar */}
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      ref={floatingInputRef}
-                      type="text"
-                      value={selectedSpan.text}
-                      onChange={(e) =>
-                        updateSpanText(selectedSpan.id, e.target.value)
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === 'Escape') {
-                          setSelectedSpanId(null);
-                        }
-                      }}
-                      placeholder="Escribe el texto..."
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-sky-400 text-xs text-white focus:outline-none"
-                    />
-                    <button
-                      onClick={() => setSelectedSpanId(null)}
-                      title="Listo (Enter)"
-                      className="p-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold transition shrink-0"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Fila 2: Metadatos de fuente, selector de color y botón Restaurar */}
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400 px-0.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-medium truncate max-w-[130px]"
-                        title={selectedSpan.fontName}
-                      >
-                        {selectedSpan.fontName.replace(/^[A-Z]{6}\+/, '')}
-                      </span>
-                      <span className="font-mono text-zinc-300">
-                        {selectedSpan.fontSize}pt
-                      </span>
-                      <label
-                        className="flex items-center gap-1 cursor-pointer hover:text-zinc-200"
-                        title="Cambiar color de letra"
-                      >
-                        <input
-                          type="color"
-                          value={selectedSpan.color}
-                          onChange={(e) =>
-                            updateSpanColor(selectedSpan.id, e.target.value)
-                          }
-                          className="w-3.5 h-3.5 rounded-full border border-zinc-500 cursor-pointer bg-transparent"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {selectedSpan.text !== selectedSpan.originalText && (
-                        <button
-                          onClick={() => resetSpan(selectedSpan.id)}
-                          className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
-                          title={`Original: "${selectedSpan.originalText}"`}
-                        >
-                          <Undo2 className="w-3 h-3" />
-                          <span>Original</span>
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setSelectedSpanId(null)}
-                        className="text-zinc-400 hover:text-zinc-200"
-                        title="Cerrar"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+              {isLoadingSpans && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-zinc-900/90 text-white text-[11px] shadow-md">
+                  Preparando documento...
                 </div>
               )}
+
+              <div
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setSelectedSpanId(null);
+                  }
+                }}
+                className="relative inline-block shadow-2xl select-none rounded-sm"
+              >
+                {/* Hoja PDF con límites estrictos para el renderizado */}
+                <div className="relative overflow-hidden rounded-sm">
+                  <canvas ref={canvasRef} className="block" />
+
+                  {/* Zonas de texto interactivas sobre la hoja */}
+                  <div className="absolute inset-0 overflow-hidden">
+                    {currentPageSpans.map((span) => {
+                      const isSelected = selectedSpanId === span.id;
+                      const isModified = span.text !== span.originalText;
+
+                      const bounds = computeExactGlyphBoundsPx(
+                        span,
+                        currentPageSpans.filter((s) => s.id !== span.id),
+                        pdfPageWidthPt,
+                        pdfPageHeightPt,
+                        canvasDisplayWidth,
+                        canvasDisplayHeight
+                      );
+
+                      const leftPct = (bounds.x0 / canvasDisplayWidth) * 100;
+                      const topPct = (bounds.y0 / canvasDisplayHeight) * 100;
+                      const widthPct = Math.max(
+                        2,
+                        ((bounds.x1 - bounds.x0) / canvasDisplayWidth) * 100
+                      );
+                      const heightPct = Math.max(
+                        1.4,
+                        ((bounds.y1 - bounds.y0) / canvasDisplayHeight) * 100
+                      );
+
+                      return (
+                        <div
+                          key={span.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedSpanId(span.id);
+                            setTimeout(() => {
+                              floatingInputRef.current?.focus({
+                                preventScroll: true,
+                              });
+                              floatingInputRef.current?.select();
+                            }, 15);
+                          }}
+                          style={{
+                            left: `${leftPct}%`,
+                            top: `${topPct}%`,
+                            width: `${Math.min(widthPct, 99 - leftPct)}%`,
+                            height: `${heightPct}%`,
+                          }}
+                          className={`absolute transition-all cursor-text rounded-[3px] ${
+                            isSelected
+                              ? 'z-20 ring-2 ring-sky-400 bg-sky-400/10 shadow-sm'
+                              : isModified
+                              ? 'z-10 ring-1 ring-amber-400/50 hover:ring-amber-400'
+                              : 'z-10 hover:ring-1 hover:ring-sky-400/70 hover:bg-sky-400/10'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Editor Contextual Flotante */}
+                {selectedSpan && selectedBounds && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      left: `${Math.max(
+                        12,
+                        Math.min(
+                          canvasDisplayWidth - 340,
+                          selectedBounds.x0
+                        )
+                      )}px`,
+                      top:
+                        selectedBounds.y0 > 96
+                          ? `${selectedBounds.y0 - 84}px`
+                          : `${selectedBounds.y1 + 10}px`,
+                    }}
+                    className="absolute z-50 w-[328px] p-2.5 rounded-xl bg-zinc-900/95 dark:bg-zinc-900/95 backdrop-blur-md border border-zinc-700/90 shadow-2xl text-zinc-100 space-y-2 animate-in fade-in duration-150"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={floatingInputRef}
+                        type="text"
+                        value={selectedSpan.text}
+                        onChange={(e) =>
+                          updateSpanText(selectedSpan.id, e.target.value)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === 'Escape') {
+                            setSelectedSpanId(null);
+                          }
+                        }}
+                        placeholder="Escribe el texto..."
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-sky-400 text-xs text-white focus:outline-none"
+                      />
+                      <button
+                        onClick={() => setSelectedSpanId(null)}
+                        title="Listo (Enter)"
+                        className="p-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold transition shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400 px-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-200 font-medium truncate max-w-[130px]"
+                          title={selectedSpan.fontName}
+                        >
+                          {selectedSpan.fontName.replace(/^[A-Z]{6}\+/, '')}
+                        </span>
+                        <span className="font-mono text-zinc-300">
+                          {selectedSpan.fontSize}pt
+                        </span>
+                        <label
+                          className="flex items-center gap-1 cursor-pointer hover:text-zinc-200"
+                          title="Cambiar color de letra"
+                        >
+                          <input
+                            type="color"
+                            value={selectedSpan.color}
+                            onChange={(e) =>
+                              updateSpanColor(selectedSpan.id, e.target.value)
+                            }
+                            className="w-3.5 h-3.5 rounded-full border border-zinc-500 cursor-pointer bg-transparent"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {selectedSpan.text !== selectedSpan.originalText && (
+                          <button
+                            onClick={() => resetSpan(selectedSpan.id)}
+                            className="text-amber-400 hover:text-amber-300 flex items-center gap-1 font-medium"
+                            title={`Original: "${selectedSpan.originalText}"`}
+                          >
+                            <Undo2 className="w-3 h-3" />
+                            <span>Original</span>
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setSelectedSpanId(null)}
+                          className="text-zinc-400 hover:text-zinc-200"
+                          title="Cerrar"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

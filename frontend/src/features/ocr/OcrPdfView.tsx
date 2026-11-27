@@ -2,8 +2,6 @@ import { useState, useEffect, useRef } from 'react';
 import {
   ScanText,
   FileText,
-  CheckCircle2,
-  AlertCircle,
   RotateCcw,
   Copy,
   Check,
@@ -11,10 +9,14 @@ import {
   ChevronLeft,
   ChevronRight,
   FileDown,
+  LayoutGrid,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileDropzone, formatFileSize } from '../../components/FileDropzone';
+import { PageThumbnailsDrawer } from '../../components/PageThumbnailsDrawer';
+import { SharedFilePrompt } from '../../components/SharedFilePrompt';
+import { SharedWorkspaceProps } from '../../App';
 import {
   pdfApi,
   OcrResultResponse,
@@ -25,11 +27,28 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type RangeMode = 'all' | 'current' | 'custom';
 
-export function OcrPdfView() {
+export function OcrPdfView({
+  sharedFile,
+  showSharedPrompt,
+  directLaunchFile,
+  onConsumeDirectLaunch,
+  onUpdateSharedFile,
+  onDismissSharedPrompt,
+  onNotify,
+}: SharedWorkspaceProps) {
   const [file, setFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (directLaunchFile) {
+      setFile(directLaunchFile);
+      onConsumeDirectLaunch?.();
+    }
+  }, [directLaunchFile, onConsumeDirectLaunch]);
+
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [totalPages, setTotalPages] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
+  const [showThumbnails, setShowThumbnails] = useState(false);
 
   const [language, setLanguage] = useState(
     () => localStorage.getItem('editpdf_ocr_lang') || 'es'
@@ -45,11 +64,17 @@ export function OcrPdfView() {
   const [viewScope, setViewScope] = useState<'all' | 'page'>('all');
   const [copied, setCopied] = useState(false);
 
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
   const viewerContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const selectFile = (newFile: File | null) => {
+    setFile(newFile);
+    setOcrResult(null);
+    setEditableText('');
+    if (newFile) {
+      onUpdateSharedFile(newFile);
+    }
+  };
 
   // Cargar PDF con PDF.js
   useEffect(() => {
@@ -76,7 +101,7 @@ export function OcrPdfView() {
         }
       } catch {
         if (!cancelled) {
-          setErrorMessage('No se pudo cargar la vista previa del PDF.');
+          onNotify('error', 'No se pudo cargar la vista previa del PDF.');
         }
       }
     };
@@ -147,8 +172,6 @@ export function OcrPdfView() {
   const handleRunOcr = async () => {
     if (!file) return;
     setIsProcessing(true);
-    setStatusMessage(null);
-    setErrorMessage(null);
 
     const effectiveRange =
       rangeMode === 'all'
@@ -158,44 +181,83 @@ export function OcrPdfView() {
         : customRange.trim() || 'all';
 
     try {
-      const res = await pdfApi.runOcr(file, {
+      const result = await pdfApi.runOcr(file, {
         language,
+        pageRange: effectiveRange,
         deskew,
         enhanceContrast,
-        pageRange: effectiveRange,
       });
 
-      setOcrResult(res);
-      setViewScope(rangeMode === 'current' ? 'page' : 'all');
-      setEditableText(res.fullText);
-      setStatusMessage(
-        `OCR completado: ${res.totalWords} palabras reconocidas en ${res.totalPagesProcessed} página(s) (${res.averageConfidence}% precisión).`
+      setOcrResult(result);
+      setViewScope('all');
+      setEditableText(result.fullText);
+
+      onNotify(
+        'success',
+        `Reconocimiento completado: ${result.totalWords} palabras detectadas en ${result.totalPagesProcessed} página(s) (confianza media: ${result.averageConfidence}%).`
       );
     } catch (err: unknown) {
       const msg =
         err instanceof Error
           ? err.message
           : 'Error al conectar con el motor Python.';
-      setErrorMessage(
-        `No se pudo ejecutar el OCR (${msg}). Verifica que el contenedor Docker esté activo.`
+      onNotify(
+        'error',
+        `No se pudo completar el OCR (${msg}). Verifica que el contenedor Docker esté activo.`
       );
     } finally {
       setIsProcessing(false);
     }
   };
 
+  // Atajos de teclado: Ctrl+S (Iniciar OCR o descargar texto si ya terminó), Flechas (Paginación)
+  useEffect(() => {
+    if (!file) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isInputFocused = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (ocrResult) {
+          handleDownloadTxt();
+        } else if (!isProcessing) {
+          handleRunOcr();
+        }
+        return;
+      }
+
+      if (!isInputFocused) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setPageNumber((p) => Math.max(1, p - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setPageNumber((p) => Math.min(totalPages, p + 1));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [file, ocrResult, isProcessing, totalPages, language, deskew, enhanceContrast, rangeMode, customRange, pageNumber, editableText]);
+
   const handleCopyText = async () => {
     if (!editableText) return;
     await navigator.clipboard.writeText(editableText);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    onNotify('success', 'Texto copiado al portapapeles.');
+    setTimeout(() => setCopied(false), 1800);
   };
 
   const handleDownloadTxt = () => {
     if (!editableText || !file) return;
+    const blob = new Blob([editableText], {
+      type: 'text/plain;charset=utf-8',
+    });
     const baseName = file.name.replace(/\.pdf$/i, '');
-    const blob = new Blob([editableText], { type: 'text/plain;charset=utf-8' });
     triggerBlobDownload(blob, `${baseName}_ocr.txt`);
+    onNotify('success', `Archivo "${baseName}_ocr.txt" descargado.`);
   };
 
   const handleDownloadSearchablePdf = () => {
@@ -222,23 +284,38 @@ export function OcrPdfView() {
       </div>
 
       {!file ? (
-        <FileDropzone
-          onFilesSelected={(files) => {
-            setFile(files[0]);
-            setOcrResult(null);
-            setEditableText('');
-            setStatusMessage(null);
-            setErrorMessage(null);
-          }}
-          title="Selecciona o arrastra el archivo PDF escaneado para reconocer su texto"
-          subtitle="Motor RapidOCR de alta precisión con generación de PDF buscable"
-        />
+        <div className="space-y-3">
+          <SharedFilePrompt
+            sharedFile={sharedFile}
+            visible={showSharedPrompt}
+            onUseFile={(f) => selectFile(f)}
+            onDismiss={onDismissSharedPrompt}
+          />
+          <FileDropzone
+            onFilesSelected={(files) => selectFile(files[0])}
+            title="Selecciona o arrastra el archivo PDF escaneado para reconocer su texto"
+            subtitle="Motor híbrido 300 DPI (OpenCV + Tesseract LSTM + RapidOCR) con generación de PDF buscable"
+          />
+        </div>
       ) : (
         <div className="space-y-3">
           {/* Barra superior unificada tipo Studio */}
           <div className="p-2.5 px-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            {/* Archivo activo */}
+            {/* Archivo activo + botón Miniaturas */}
             <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                onClick={() => setShowThumbnails((v) => !v)}
+                className={`p-2 rounded-xl border transition flex items-center gap-1.5 text-xs font-medium ${
+                  showThumbnails
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+                title="Mostrar / ocultar miniaturas de páginas"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span className="hidden md:inline">Páginas</span>
+              </button>
+
               <div className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
@@ -332,9 +409,9 @@ export function OcrPdfView() {
                 onChange={(e) => setLanguage(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none"
               >
-                <option value="es">Español (LSTM + Diccionario)</option>
-                <option value="en">Inglés (LSTM + Diccionario)</option>
-                <option value="pt">Portugués (LSTM + Diccionario)</option>
+                <option value="es">Español</option>
+                <option value="en">Inglés</option>
+                <option value="pt">Portugués</option>
               </select>
 
               {/* Controles de preprocesamiento OpenCV 300 DPI */}
@@ -377,13 +454,7 @@ export function OcrPdfView() {
               )}
 
               <button
-                onClick={() => {
-                  setFile(null);
-                  setOcrResult(null);
-                  setEditableText('');
-                  setStatusMessage(null);
-                  setErrorMessage(null);
-                }}
+                onClick={() => selectFile(null)}
                 className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -401,115 +472,112 @@ export function OcrPdfView() {
             </div>
           </div>
 
-          {statusMessage && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
+          {/* Área de Trabajo: Panel opcional de Miniaturas + Vista del Documento + Resultado de Texto Extraído */}
+          <div className="flex gap-3 items-start">
+            {showThumbnails && (
+              <PageThumbnailsDrawer
+                pdfDoc={pdfDoc}
+                currentPage={pageNumber}
+                onSelectPage={(p) => setPageNumber(p)}
+                onClose={() => setShowThumbnails(false)}
+              />
+            )}
 
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* Área de Trabajo: Vista del Documento + Resultado de Texto Extraído */}
-          <div
-            className={`grid grid-cols-1 ${
-              ocrResult ? 'lg:grid-cols-12' : ''
-            } gap-4`}
-          >
-            {/* Lienzo del PDF */}
             <div
-              ref={viewerContainerRef}
-              className={`${
-                ocrResult ? 'lg:col-span-6' : ''
-              } relative w-full overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 flex justify-center items-start min-h-[580px] max-h-[calc(100vh-215px)]`}
+              className={`flex-1 grid grid-cols-1 ${
+                ocrResult ? 'lg:grid-cols-12' : ''
+              } gap-4`}
             >
-              {isProcessing && (
-                <div className="absolute inset-0 z-30 bg-zinc-950/60 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 text-white p-6 text-center">
-                  <ScanText className="w-8 h-8 animate-pulse text-sky-400" />
-                  <span className="text-xs font-semibold">
-                    Procesando OCR de Alta Precisión (300 DPI)...
-                  </span>
-                  <span className="text-[11px] text-zinc-300 max-w-xs">
-                    Aplicando limpieza OpenCV (CLAHE + Deskew) y reconocimiento híbrido Tesseract LSTM + RapidOCR
-                  </span>
+              {/* Lienzo del PDF */}
+              <div
+                ref={viewerContainerRef}
+                className={`${
+                  ocrResult ? 'lg:col-span-6' : ''
+                } relative w-full overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 flex justify-center items-start h-[calc(100vh-232px)] min-h-[380px]`}
+              >
+                {isProcessing && (
+                  <div className="absolute inset-0 z-30 bg-zinc-950/60 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 text-white p-6 text-center">
+                    <ScanText className="w-8 h-8 animate-pulse text-sky-400" />
+                    <span className="text-xs font-semibold">
+                      Procesando OCR de Alta Precisión (300 DPI)...
+                    </span>
+                    <span className="text-[11px] text-zinc-300 max-w-xs">
+                      Aplicando limpieza OpenCV (CLAHE + Deskew) y reconocimiento híbrido Tesseract LSTM + RapidOCR
+                    </span>
+                  </div>
+                )}
+
+                <div className="relative inline-block shadow-2xl rounded-sm overflow-hidden bg-white">
+                  <canvas ref={canvasRef} className="block" />
+                </div>
+              </div>
+
+              {/* Panel de Texto Extraído (aparece al completar el OCR) */}
+              {ocrResult && (
+                <div className="lg:col-span-6 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col h-[calc(100vh-232px)] min-h-[380px] overflow-hidden">
+                  {/* Barra superior del texto reconocido */}
+                  <div className="p-3 px-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 bg-zinc-50/50 dark:bg-zinc-950/40">
+                    <div className="inline-flex rounded-lg p-0.5 bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-300/60 dark:border-zinc-800">
+                      <button
+                        onClick={() => setViewScope('all')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                          viewScope === 'all'
+                            ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        Todo el texto
+                      </button>
+                      <button
+                        onClick={() => setViewScope('page')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                          viewScope === 'page'
+                            ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        Página {pageNumber}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={handleCopyText}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        onClick={handleDownloadTxt}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>.txt</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Editor de texto extraído */}
+                  <textarea
+                    value={editableText}
+                    onChange={(e) => setEditableText(e.target.value)}
+                    placeholder="No se detectó texto en las páginas seleccionadas."
+                    className="flex-1 w-full p-4 bg-transparent text-xs sm:text-sm text-zinc-800 dark:text-zinc-200 font-mono leading-relaxed resize-none focus:outline-none overflow-y-auto"
+                  />
                 </div>
               )}
-
-              <div className="relative inline-block shadow-2xl rounded-sm overflow-hidden bg-white">
-                <canvas ref={canvasRef} className="block" />
-              </div>
             </div>
-
-            {/* Panel de Texto Extraído (aparece al completar el OCR) */}
-            {ocrResult && (
-              <div className="lg:col-span-6 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-col min-h-[580px] max-h-[calc(100vh-215px)] overflow-hidden">
-                {/* Barra superior del texto reconocido */}
-                <div className="p-3 px-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 bg-zinc-50/50 dark:bg-zinc-950/40">
-                  <div className="inline-flex rounded-lg p-0.5 bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-300/60 dark:border-zinc-800">
-                    <button
-                      onClick={() => setViewScope('all')}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                        viewScope === 'all'
-                          ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
-                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                      }`}
-                    >
-                      Todo el texto
-                    </button>
-                    <button
-                      onClick={() => setViewScope('page')}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
-                        viewScope === 'page'
-                          ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-sm'
-                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                      }`}
-                    >
-                      Página {pageNumber}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={handleCopyText}
-                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
-                    >
-                      {copied ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <span>Copiado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copiar</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={handleDownloadTxt}
-                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
-                    >
-                      <FileDown className="w-3.5 h-3.5" />
-                      <span>.txt</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Editor de texto extraído */}
-                <textarea
-                  value={editableText}
-                  onChange={(e) => setEditableText(e.target.value)}
-                  placeholder="No se detectó texto en las páginas seleccionadas."
-                  className="flex-1 w-full p-4 bg-transparent text-xs sm:text-sm text-zinc-800 dark:text-zinc-200 font-mono leading-relaxed resize-none focus:outline-none overflow-y-auto"
-                />
-              </div>
-            )}
           </div>
         </div>
       )}

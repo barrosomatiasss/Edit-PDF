@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="244 204 616 616" width="1024" height="1024">
+  <!-- Sombra suave debajo de la hoja -->
+  <path d="M 342 232
+           L 612 232
+           L 732 352
+           L 732 764
+           A 38 38 0 0 1 694 802
+           L 342 802
+           A 38 38 0 0 1 304 764
+           L 304 270
+           A 38 38 0 0 1 342 232 Z"
+        fill="#0F172A" opacity="0.18"/>
+
+  <!-- Hoja blanca central con esquina superior derecha doblada (sin fondo negro detrás del pliegue) -->
+  <path d="M 336 222
+           L 608 222
+           L 728 342
+           L 728 756
+           A 38 38 0 0 1 690 794
+           L 336 794
+           A 38 38 0 0 1 298 756
+           L 298 260
+           A 38 38 0 0 1 336 222 Z"
+        fill="#FFFFFF" stroke="#DCE2EC" stroke-width="6"/>
+
+  <!-- Sombra sutil debajo de la solapa doblada -->
+  <path d="M 608 230
+           L 608 332
+           A 16 16 0 0 0 624 348
+           L 728 348
+           L 728 342
+           L 608 222 Z"
+        fill="#0F172A" opacity="0.10"/>
+
+  <!-- Triángulo del pliegue de la hoja en gris claro (#D2D8E2) -->
+  <path d="M 608 222
+           L 608 326
+           A 16 16 0 0 0 624 342
+           L 728 342 Z"
+        fill="#D2D8E2"/>
+
+  <!-- 3 Líneas de texto redondeadas en gris azulado (#9DA7B8) -->
+  <rect x="358" y="384" width="236" height="28" rx="14" ry="14" fill="#9DA7B8"/>
+  <rect x="358" y="440" width="308" height="28" rx="14" ry="14" fill="#9DA7B8"/>
+  <rect x="358" y="496" width="272" height="28" rx="14" ry="14" fill="#9DA7B8"/>
+
+  <!-- Sombra de la etiqueta naranja PDF -->
+  <rect x="262" y="564" width="358" height="168" rx="36" ry="36" fill="#0F172A" opacity="0.22"/>
+
+  <!-- Etiqueta naranja "PDF" (#F4851E) -->
+  <rect x="256" y="554" width="358" height="168" rx="36" ry="36" fill="#F4851E"/>
+
+  <!-- Letras "PDF" en tipografía geométrica bold limpia (#1B1F27) -->
+  <!-- Letra P -->
+  <path d="M 318 596
+           L 364 596
+           A 29 29 0 0 1 393 625
+           A 29 29 0 0 1 364 654
+           L 339 654
+           L 339 684
+           L 318 684 Z
+           M 339 614
+           L 339 637
+           L 362 637
+           A 11 11 0 0 0 373 625.5
+           A 11 11 0 0 0 362 614 Z"
+        fill="#1B1F27" fill-rule="evenodd"/>
+
+  <!-- Letra D -->
+  <path d="M 410 596
+           L 450 596
+           A 44 44 0 0 1 494 640
+           A 44 44 0 0 1 450 684
+           L 410 684 Z
+           M 431 615
+           L 431 665
+           L 448 665
+           A 25 25 0 0 0 473 640
+           A 25 25 0 0 0 448 615 Z"
+        fill="#1B1F27" fill-rule="evenodd"/>
+
+  <!-- Letra F -->
+  <path d="M 514 596
+           L 574 596
+           L 574 615
+           L 535 615
+           L 535 632
+           L 568 632
+           L 568 650
+           L 535 650
+           L 535 684
+           L 514 684 Z"
+        fill="#1B1F27"/>
+
+  <!-- Lápiz inclinado a la derecha -->
+  <g transform="translate(705, 578) rotate(36)">
+    <!-- Sombra proyectada sutil -->
+    <rect x="-34" y="-168" width="88" height="295" rx="22" fill="#0F172A" opacity="0.20"/>
+    <!-- Goma superior -->
+    <path d="M -42 -150
+             A 22 22 0 0 1 -20 -172
+             L 20 -172
+             A 22 22 0 0 1 42 -150
+             L 42 -106
+             L -42 -106 Z"
+          fill="#E5E9F0" stroke="#CBD5E1" stroke-width="3"/>
+    <!-- Anillo / Virola oscura -->
+    <rect x="-42" y="-106" width="84" height="20" fill="#181C23"/>
+    <!-- Cuerpo naranja del lápiz -->
+    <rect x="-42" y="-86" width="84" height="196" fill="#F4851E"/>
+    <rect x="12" y="-86" width="30" height="196" fill="#E37412"/>
+    <!-- Brillo longitudinal -->
+    <rect x="-14" y="-68" width="14" height="160" rx="7" fill="#FDB665"/>
+    <!-- Cono de madera de la punta -->
+    <path d="M -42 110 L 42 110 L 0 198 Z" fill="#FDE1C3"/>
+    <!-- Mina de grafito -->
+    <path d="M -16 164 L 16 164 L 0 198 Z" fill="#181C23"/>
+  </g>
+</svg>

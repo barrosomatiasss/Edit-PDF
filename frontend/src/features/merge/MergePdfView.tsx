@@ -1,12 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   FileText,
   ArrowLeft,
   ArrowRight,
   Trash2,
   Combine,
-  CheckCircle2,
-  AlertCircle,
   Plus,
   RotateCw,
   GripVertical,
@@ -15,6 +13,8 @@ import {
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileDropzone, formatFileSize } from '../../components/FileDropzone';
+import { SharedFilePrompt } from '../../components/SharedFilePrompt';
+import { SharedWorkspaceProps } from '../../App';
 import { pdfApi, triggerBlobDownload } from '../../services/pdfApi';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -59,21 +59,26 @@ async function generatePdfPreview(
   }
 }
 
-export function MergePdfView() {
+export function MergePdfView({
+  sharedFile,
+  showSharedPrompt,
+  onUpdateSharedFile,
+  onDismissSharedPrompt,
+  onNotify,
+}: SharedWorkspaceProps) {
   const [items, setItems] = useState<MergeItem[]>([]);
   const [outputName, setOutputName] = useState('documento_unido.pdf');
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const [isMerging, setIsMerging] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const addMoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleAddFiles = async (files: File[]) => {
-    setStatusMessage(null);
-    setErrorMessage(null);
+    for (const f of files) {
+      onUpdateSharedFile(f);
+    }
 
     const placeholders: MergeItem[] = files.map((file) => ({
       id: crypto.randomUUID(),
@@ -168,8 +173,6 @@ export function MergePdfView() {
   const handleMerge = async () => {
     if (items.length < 2) return;
     setIsMerging(true);
-    setStatusMessage(null);
-    setErrorMessage(null);
 
     try {
       const files = items.map((i) => i.file);
@@ -188,7 +191,8 @@ export function MergePdfView() {
         : `${outputName.trim() || 'documento_unido'}.pdf`;
 
       triggerBlobDownload(mergedBlob, cleanName);
-      setStatusMessage(
+      onNotify(
+        'success',
         `Se unieron ${items.length} documentos (${totalPages} páginas) y se descargó "${cleanName}".`
       );
     } catch (err: unknown) {
@@ -196,13 +200,29 @@ export function MergePdfView() {
         err instanceof Error
           ? err.message
           : 'Error al conectar con el motor Python.';
-      setErrorMessage(
+      onNotify(
+        'error',
         `No se pudo unir los PDFs (${msg}). Verifica que el contenedor Docker esté activo.`
       );
     } finally {
       setIsMerging(false);
     }
   };
+
+  // Atajo Ctrl+S para unir los PDFs
+  useEffect(() => {
+    if (items.length < 2) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!isMerging) {
+          handleMerge();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [items, isMerging, outputName]);
 
   const totalSize = items.reduce((acc, curr) => acc + curr.file.size, 0);
   const totalPages = items.reduce((acc, curr) => acc + curr.pageCount, 0);
@@ -233,12 +253,20 @@ export function MergePdfView() {
       />
 
       {items.length === 0 ? (
-        <FileDropzone
-          multiple
-          onFilesSelected={handleAddFiles}
-          title="Selecciona o arrastra aquí los archivos PDF que deseas unir"
-          subtitle="Puedes elegir varios documentos a la vez y luego ordenarlos visualmente"
-        />
+        <div className="space-y-3">
+          <SharedFilePrompt
+            sharedFile={sharedFile}
+            visible={showSharedPrompt}
+            onUseFile={(f) => handleAddFiles([f])}
+            onDismiss={onDismissSharedPrompt}
+          />
+          <FileDropzone
+            multiple
+            onFilesSelected={handleAddFiles}
+            title="Selecciona o arrastra aquí los archivos PDF que deseas unir"
+            subtitle="Puedes elegir varios documentos a la vez y luego ordenarlos visualmente"
+          />
+        </div>
       ) : (
         <div className="space-y-4">
           {/* Barra superior unificada tipo Studio */}
@@ -283,11 +311,7 @@ export function MergePdfView() {
               </button>
 
               <button
-                onClick={() => {
-                  setItems([]);
-                  setStatusMessage(null);
-                  setErrorMessage(null);
-                }}
+                onClick={() => setItems([])}
                 className="px-3 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-400 transition"
               >
                 Vaciar
@@ -296,6 +320,7 @@ export function MergePdfView() {
               <button
                 onClick={handleMerge}
                 disabled={items.length < 2 || isMerging}
+                title="Unir y descargar PDF (Ctrl+S)"
                 className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 disabled:opacity-40 transition flex items-center gap-1.5 shadow-sm"
               >
                 <Combine className="w-3.5 h-3.5" />
@@ -307,20 +332,6 @@ export function MergePdfView() {
               </button>
             </div>
           </div>
-
-          {statusMessage && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
-
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
 
           {/* Cuadrícula Visual de Tarjetas de Documentos con Drag & Drop */}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">

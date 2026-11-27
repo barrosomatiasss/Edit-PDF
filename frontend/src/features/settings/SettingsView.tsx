@@ -4,9 +4,14 @@ import { CheckCircle2, RotateCcw, Save } from 'lucide-react';
 interface SettingsViewProps {
   theme: 'light' | 'dark';
   onChangeTheme: (theme: 'light' | 'dark') => void;
+  onNotify?: (type: 'success' | 'error', text: string) => void;
 }
 
-export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
+export function SettingsView({
+  theme,
+  onChangeTheme,
+  onNotify,
+}: SettingsViewProps) {
   const [defaultOcrLang, setDefaultOcrLang] = useState(
     () => localStorage.getItem('editpdf_ocr_lang') || 'es'
   );
@@ -28,8 +33,12 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
     localStorage.setItem('editpdf_font_size', String(defaultFontSize));
     localStorage.setItem('editpdf_suffix', outputSuffix);
     localStorage.setItem('editpdf_api_url', apiUrl);
-    setSavedBanner(true);
-    setTimeout(() => setSavedBanner(false), 3000);
+    if (onNotify) {
+      onNotify('success', 'Preferencias guardadas correctamente.');
+    } else {
+      setSavedBanner(true);
+      setTimeout(() => setSavedBanner(false), 3000);
+    }
   };
 
   const handleReset = () => {
@@ -42,7 +51,7 @@ export function SettingsView({ theme, onChangeTheme }: SettingsViewProps) {
   };
 
   return (
-    <div className="space-y-6 max-w-2xl">
+    <div className="space-y-6 max-w-2xl mx-auto">
       <div>
         <h1 className="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
           Ajustes de la aplicación

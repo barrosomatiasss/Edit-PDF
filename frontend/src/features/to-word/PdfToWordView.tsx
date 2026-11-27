@@ -2,28 +2,47 @@ import { useState, useEffect, useRef } from 'react';
 import {
   FileOutput,
   FileText,
-  CheckCircle2,
-  AlertCircle,
   RotateCcw,
   ChevronLeft,
   ChevronRight,
   Table,
   Image,
+  LayoutGrid,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileDropzone, formatFileSize } from '../../components/FileDropzone';
+import { PageThumbnailsDrawer } from '../../components/PageThumbnailsDrawer';
+import { SharedFilePrompt } from '../../components/SharedFilePrompt';
+import { SharedWorkspaceProps } from '../../App';
 import { pdfApi, triggerBlobDownload } from '../../services/pdfApi';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type RangeMode = 'all' | 'current' | 'custom';
 
-export function PdfToWordView() {
+export function PdfToWordView({
+  sharedFile,
+  showSharedPrompt,
+  directLaunchFile,
+  onConsumeDirectLaunch,
+  onUpdateSharedFile,
+  onDismissSharedPrompt,
+  onNotify,
+}: SharedWorkspaceProps) {
   const [file, setFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (directLaunchFile) {
+      setFile(directLaunchFile);
+      onConsumeDirectLaunch?.();
+    }
+  }, [directLaunchFile, onConsumeDirectLaunch]);
+
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [totalPages, setTotalPages] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
+  const [showThumbnails, setShowThumbnails] = useState(false);
 
   const [preserveTables, setPreserveTables] = useState(true);
   const [extractImages, setExtractImages] = useState(true);
@@ -33,11 +52,17 @@ export function PdfToWordView() {
 
   const [isConverting, setIsConverting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const viewerContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const selectFile = (newFile: File | null) => {
+    setFile(newFile);
+    setProgress(0);
+    if (newFile) {
+      onUpdateSharedFile(newFile);
+    }
+  };
 
   // Cargar PDF con PDF.js
   useEffect(() => {
@@ -65,7 +90,7 @@ export function PdfToWordView() {
         }
       } catch {
         if (!cancelled) {
-          setErrorMessage('No se pudo cargar la vista previa del PDF.');
+          onNotify('error', 'No se pudo cargar la vista previa del PDF.');
         }
       }
     };
@@ -120,8 +145,6 @@ export function PdfToWordView() {
   const handleConvert = async () => {
     if (!file) return;
     setIsConverting(true);
-    setStatusMessage(null);
-    setErrorMessage(null);
     setProgress(20);
 
     const timer = setInterval(() => {
@@ -145,13 +168,21 @@ export function PdfToWordView() {
       clearInterval(timer);
       setProgress(100);
 
-      const cleanName = outputName.trim().toLowerCase().endsWith('.docx')
-        ? outputName.trim()
-        : `${outputName.trim() || 'documento'}.docx`;
+      const finalName = outputName.trim()
+        ? outputName.trim().endsWith('.docx')
+          ? outputName.trim()
+          : `${outputName.trim()}.docx`
+        : file.name.replace(/\.pdf$/i, '') + '.docx';
 
-      triggerBlobDownload(docxBlob, cleanName);
-      setStatusMessage(
-        `Conversión completada con éxito. Se descargó "${cleanName}".`
+      triggerBlobDownload(docxBlob, finalName);
+
+      onNotify(
+        'success',
+        `Documento Word generado (${
+          effectiveRange === 'all'
+            ? `todas las ${totalPages} páginas`
+            : `páginas ${effectiveRange}`
+        }) y descargado como "${finalName}".`
       );
     } catch (err: unknown) {
       clearInterval(timer);
@@ -159,14 +190,45 @@ export function PdfToWordView() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Error de conexión con el motor Python.';
-      setErrorMessage(
+          : 'Error al conectar con el motor Python.';
+      onNotify(
+        'error',
         `No se pudo convertir a Word (${msg}). Verifica que el contenedor Docker esté activo.`
       );
     } finally {
       setIsConverting(false);
     }
   };
+
+  // Atajos de teclado: Ctrl+S (Convertir a Word), Flechas (Paginación)
+  useEffect(() => {
+    if (!file) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isInputFocused = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!isConverting) {
+          handleConvert();
+        }
+        return;
+      }
+
+      if (!isInputFocused) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setPageNumber((p) => Math.max(1, p - 1));
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setPageNumber((p) => Math.min(totalPages, p + 1));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [file, isConverting, totalPages, preserveTables, extractImages, rangeMode, customRange, pageNumber, outputName]);
 
   return (
     <div className="space-y-4">
@@ -175,27 +237,43 @@ export function PdfToWordView() {
           PDF a Word
         </h1>
         <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-          Convierte tu documento PDF en un archivo editable de Microsoft Word (.docx) reconstruyendo automáticamente sus párrafos, tablas, columnas e imágenes.
+          Convierte tus documentos PDF a formato editable Microsoft Word (.docx) conservando párrafos, tablas, columnas e imágenes.
         </p>
       </div>
 
       {!file ? (
-        <FileDropzone
-          onFilesSelected={(files) => {
-            setFile(files[0]);
-            setProgress(0);
-            setStatusMessage(null);
-            setErrorMessage(null);
-          }}
-          title="Selecciona o arrastra el archivo PDF para convertir a Word (.docx)"
-          subtitle="Mantiene la estructura de tablas, formato de texto e imágenes del documento original"
-        />
+        <div className="space-y-3">
+          <SharedFilePrompt
+            sharedFile={sharedFile}
+            visible={showSharedPrompt}
+            onUseFile={(f) => selectFile(f)}
+            onDismiss={onDismissSharedPrompt}
+          />
+          <FileDropzone
+            onFilesSelected={(files) => selectFile(files[0])}
+            title="Selecciona o arrastra el archivo PDF para convertir a Word"
+            subtitle="Reconstrucción de estructura editable .docx con soporte para tablas e imágenes"
+          />
+        </div>
       ) : (
         <div className="space-y-3">
           {/* Barra superior unificada tipo Studio */}
-          <div className="p-2.5 px-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            {/* Archivo y salida */}
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="p-2.5 px-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            {/* Archivo y salida + botón Miniaturas */}
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                onClick={() => setShowThumbnails((v) => !v)}
+                className={`p-2 rounded-xl border transition flex items-center gap-1.5 text-xs font-medium ${
+                  showThumbnails
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+                title="Mostrar / ocultar miniaturas de páginas"
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span className="hidden lg:inline">Páginas</span>
+              </button>
+
               <div className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
@@ -206,11 +284,11 @@ export function PdfToWordView() {
                     value={outputName}
                     onChange={(e) => setOutputName(e.target.value)}
                     title="Nombre del archivo Word (.docx) a exportar"
-                    className="px-2 py-0.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-500 w-44"
+                    className="px-2 py-0.5 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-500 w-36"
                   />
                 </div>
-                <p className="text-[11px] text-zinc-500 mt-0.5">
-                  Origen: {formatFileSize(file.size)} • {totalPages} pág.
+                <p className="text-[11px] text-zinc-500 mt-0.5 truncate">
+                  {formatFileSize(file.size)} • {totalPages} pág.
                 </p>
               </div>
             </div>
@@ -315,12 +393,7 @@ export function PdfToWordView() {
             {/* Acciones derechas */}
             <div className="flex items-center gap-2">
               <button
-                onClick={() => {
-                  setFile(null);
-                  setProgress(0);
-                  setStatusMessage(null);
-                  setErrorMessage(null);
-                }}
+                onClick={() => selectFile(null)}
                 className="px-2.5 py-1.5 rounded-xl text-xs font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -330,6 +403,7 @@ export function PdfToWordView() {
               <button
                 onClick={handleConvert}
                 disabled={isConverting}
+                title="Convertir y descargar documento Word (Ctrl+S)"
                 className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 disabled:opacity-40 transition flex items-center gap-1.5 shadow-sm"
               >
                 <FileOutput className="w-3.5 h-3.5" />
@@ -356,27 +430,24 @@ export function PdfToWordView() {
             </div>
           )}
 
-          {statusMessage && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{statusMessage}</span>
-            </div>
-          )}
+          {/* Área de Trabajo: Panel opcional de Miniaturas + Visor Central */}
+          <div className="flex gap-3 items-start">
+            {showThumbnails && (
+              <PageThumbnailsDrawer
+                pdfDoc={pdfDoc}
+                currentPage={pageNumber}
+                onSelectPage={(p) => setPageNumber(p)}
+                onClose={() => setShowThumbnails(false)}
+              />
+            )}
 
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* Visor Central del Documento a Convertir */}
-          <div
-            ref={viewerContainerRef}
-            className="relative w-full overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 flex justify-center items-start min-h-[600px] max-h-[calc(100vh-215px)]"
-          >
-            <div className="relative inline-block shadow-2xl rounded-sm overflow-hidden bg-white">
-              <canvas ref={canvasRef} className="block" />
+            <div
+              ref={viewerContainerRef}
+              className="relative flex-1 overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800/90 bg-zinc-200/60 dark:bg-zinc-900/60 p-6 flex justify-center items-start h-[calc(100vh-232px)] min-h-[380px]"
+            >
+              <div className="relative inline-block shadow-2xl rounded-sm overflow-hidden bg-white">
+                <canvas ref={canvasRef} className="block" />
+              </div>
             </div>
           </div>
         </div>
