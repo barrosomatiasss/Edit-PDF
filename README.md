@@ -94,7 +94,7 @@ Edit-PDF/
 │   └── screenshots/          # Capturas de pantalla de la aplicación
 ├── frontend/                 # Aplicación de escritorio (Electron + React + TypeScript + Tailwind)
 │   ├── electron/             # Proceso principal, controles de ventana y gestión del motor Python
-│   ├── public/               # Íconos (.svg, .png, .ico)
+│   ├── public/               # Íconos de la aplicación (.svg, .ico)
 │   ├── scripts/              # Sincronización de recursos de compilación
 │   └── src/                  # Componentes y vistas de cada herramienta
 ├── scripts/                  # Automatización de setup, compilación de motor y lanzador
