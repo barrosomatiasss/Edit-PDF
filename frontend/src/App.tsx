@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { PanelLeftOpen } from 'lucide-react';
 import { Sidebar, ToolId } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { ToastContainer, ToastMessage } from './components/Toast';
@@ -29,6 +30,9 @@ export interface SharedWorkspaceProps {
 
 export default function App() {
   const [activeTool, setActiveTool] = useState<ToolId>('home');
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => {
+    return localStorage.getItem('editpdf_sidebar_open') !== 'false';
+  });
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('editpdf_theme');
     return saved === 'light' || saved === 'dark' ? saved : 'dark';
@@ -54,6 +58,22 @@ export default function App() {
     localStorage.setItem('editpdf_theme', theme);
     window.electronAPI?.setTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('editpdf_sidebar_open', String(isSidebarOpen));
+  }, [isSidebarOpen]);
+
+  // Atajo rápido Ctrl+B para mostrar u ocultar el panel lateral izquierdo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setIsSidebarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Cargar historial de PDFs recientes desde IndexedDB al iniciar
   useEffect(() => {
@@ -143,20 +163,36 @@ export default function App() {
       {/* Barra de título limpia sin nombre de archivo */}
       <TitleBar />
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <Sidebar
-          activeTool={activeTool}
-          onSelectTool={(tool) => {
-            if (tool === 'home') {
-              setActiveViewerFile(null);
-            }
-            setActiveTool(tool);
-          }}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-        />
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {isSidebarOpen ? (
+          <Sidebar
+            activeTool={activeTool}
+            onSelectTool={(tool) => {
+              if (tool === 'home') {
+                setActiveViewerFile(null);
+              }
+              setActiveTool(tool);
+            }}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onCollapse={() => setIsSidebarOpen(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsSidebarOpen(true)}
+            title="Mostrar panel lateral (Ctrl+B)"
+            className="absolute top-3.5 left-3.5 z-30 p-2 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shadow-sm transition-colors"
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
+        )}
 
-        <main className="flex-1 overflow-y-auto p-5 sm:p-6 bg-zinc-50 dark:bg-zinc-950 transition-colors">
+        <main
+          className={`flex-1 overflow-y-auto bg-zinc-50 dark:bg-zinc-950 transition-colors ${
+            isSidebarOpen ? 'p-5 sm:p-6' : 'py-5 px-14 sm:py-6 sm:px-14'
+          }`}
+        >
           <div className="max-w-5xl mx-auto">
             {activeTool === 'home' && (
               <HomePdfView

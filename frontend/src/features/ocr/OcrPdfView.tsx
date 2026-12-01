@@ -203,7 +203,7 @@ export function OcrPdfView({
           : 'Error al conectar con el motor Python.';
       onNotify(
         'error',
-        `No se pudo completar el OCR (${msg}). Verifica que el contenedor Docker esté activo.`
+        `No se pudo completar el OCR (${msg}).`
       );
     } finally {
       setIsProcessing(false);

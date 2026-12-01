@@ -1,10 +1,22 @@
 import io
 import os
 import re
+import sys
 import json
 import base64
 import tempfile
-import fitz  # PyMuPDF
+
+try:
+    import pymupdf as fitz
+except ImportError:
+    import fitz  # type: ignore
+
+
+def get_backend_root_dir() -> str:
+    """Devuelve la carpeta base del motor (compatible con desarrollo y con ejecutable PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
 def int_color_to_hex(color_int: int) -> str:
@@ -67,60 +79,149 @@ def map_pdf_font_to_standard(font_name: str, flags: int = 0) -> str:
     return "helv"
 
 
-# Mapa de archivos TrueType completos instalados en el contenedor Linux para máxima fidelidad tipográfica
-SYSTEM_TTF_CANDIDATES = {
-    "ubuntu": {
-        (False, False): ["/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf"],
-        (True, False): ["/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf", "/usr/share/fonts/truetype/ubuntu/Ubuntu-M.ttf"],
-        (False, True): ["/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf"],
-        (True, True): ["/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf"],
-    },
-    "calibri": {
-        (False, False): ["/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"],
-        (True, False): ["/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf"],
-        (False, True): ["/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf"],
-        (True, True): ["/usr/share/fonts/truetype/crosextra/Carlito-BoldItalic.ttf"],
-    },
-    "cambria": {
-        (False, False): ["/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf"],
-        (True, False): ["/usr/share/fonts/truetype/crosextra/Caladea-Bold.ttf"],
-        (False, True): ["/usr/share/fonts/truetype/crosextra/Caladea-Italic.ttf"],
-        (True, True): ["/usr/share/fonts/truetype/crosextra/Caladea-BoldItalic.ttf"],
-    },
-    "serif": {
-        (False, False): ["/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf"],
-        (True, False): ["/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf"],
-        (False, True): ["/usr/share/fonts/truetype/liberation2/LiberationSerif-Italic.ttf"],
-        (True, True): ["/usr/share/fonts/truetype/liberation2/LiberationSerif-BoldItalic.ttf"],
-    },
-    "mono": {
-        (False, False): ["/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf"],
-        (True, False): ["/usr/share/fonts/truetype/liberation2/LiberationMono-Bold.ttf"],
-        (False, True): ["/usr/share/fonts/truetype/liberation2/LiberationMono-Italic.ttf"],
-        (True, True): ["/usr/share/fonts/truetype/liberation2/LiberationMono-BoldItalic.ttf"],
-    },
-    "sans": {
-        (False, False): [
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        ],
-        (True, False): [
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        ],
-        (False, True): [
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
-        ],
-        (True, True): [
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-BoldItalic.ttf",
-        ],
-    },
-}
+# Mapa multiplataforma (Windows nativo, fuentes incluidas en el paquete y Linux) para máxima fidelidad tipográfica
+def _get_font_candidates_map() -> dict:
+    base_dir = get_backend_root_dir()
+    bundled_fonts = os.path.join(base_dir, "fonts")
+    win_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+
+    return {
+        "ubuntu": {
+            (False, False): [
+                os.path.join(bundled_fonts, "Ubuntu-R.ttf"),
+                "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+            ],
+            (True, False): [
+                os.path.join(bundled_fonts, "Ubuntu-B.ttf"),
+                "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+            ],
+            (False, True): [
+                os.path.join(bundled_fonts, "Ubuntu-RI.ttf"),
+                "/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf",
+            ],
+            (True, True): [
+                os.path.join(bundled_fonts, "Ubuntu-BI.ttf"),
+                "/usr/share/fonts/truetype/ubuntu/Ubuntu-BI.ttf",
+            ],
+        },
+        "calibri": {
+            (False, False): [
+                os.path.join(win_fonts, "calibri.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf",
+            ],
+            (True, False): [
+                os.path.join(win_fonts, "calibrib.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf",
+            ],
+            (False, True): [
+                os.path.join(win_fonts, "calibrii.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf",
+            ],
+            (True, True): [
+                os.path.join(win_fonts, "calibriz.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Carlito-BoldItalic.ttf",
+            ],
+        },
+        "cambria": {
+            (False, False): [
+                os.path.join(win_fonts, "cambria.ttc"),
+                os.path.join(win_fonts, "georgia.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf",
+            ],
+            (True, False): [
+                os.path.join(win_fonts, "cambriab.ttf"),
+                os.path.join(win_fonts, "georgiab.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Caladea-Bold.ttf",
+            ],
+            (False, True): [
+                os.path.join(win_fonts, "cambriai.ttf"),
+                os.path.join(win_fonts, "georgiai.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Caladea-Italic.ttf",
+            ],
+            (True, True): [
+                os.path.join(win_fonts, "cambriaz.ttf"),
+                os.path.join(win_fonts, "georgiaz.ttf"),
+                "/usr/share/fonts/truetype/crosextra/Caladea-BoldItalic.ttf",
+            ],
+        },
+        "serif": {
+            (False, False): [
+                os.path.join(win_fonts, "times.ttf"),
+                os.path.join(win_fonts, "georgia.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+            ],
+            (True, False): [
+                os.path.join(win_fonts, "timesbd.ttf"),
+                os.path.join(win_fonts, "georgiab.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf",
+            ],
+            (False, True): [
+                os.path.join(win_fonts, "timesi.ttf"),
+                os.path.join(win_fonts, "georgiai.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSerif-Italic.ttf",
+            ],
+            (True, True): [
+                os.path.join(win_fonts, "timesbi.ttf"),
+                os.path.join(win_fonts, "georgiaz.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSerif-BoldItalic.ttf",
+            ],
+        },
+        "mono": {
+            (False, False): [
+                os.path.join(win_fonts, "consola.ttf"),
+                os.path.join(win_fonts, "cour.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+            ],
+            (True, False): [
+                os.path.join(win_fonts, "consolab.ttf"),
+                os.path.join(win_fonts, "courbd.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationMono-Bold.ttf",
+            ],
+            (False, True): [
+                os.path.join(win_fonts, "consolai.ttf"),
+                os.path.join(win_fonts, "couri.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationMono-Italic.ttf",
+            ],
+            (True, True): [
+                os.path.join(win_fonts, "consolaz.ttf"),
+                os.path.join(win_fonts, "courbi.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationMono-BoldItalic.ttf",
+            ],
+        },
+        "sans": {
+            (False, False): [
+                os.path.join(win_fonts, "arial.ttf"),
+                os.path.join(win_fonts, "segoeui.ttf"),
+                os.path.join(bundled_fonts, "Ubuntu-R.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ],
+            (True, False): [
+                os.path.join(win_fonts, "arialbd.ttf"),
+                os.path.join(win_fonts, "segoeuib.ttf"),
+                os.path.join(bundled_fonts, "Ubuntu-B.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            ],
+            (False, True): [
+                os.path.join(win_fonts, "ariali.ttf"),
+                os.path.join(win_fonts, "segoeuii.ttf"),
+                os.path.join(bundled_fonts, "Ubuntu-RI.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
+            ],
+            (True, True): [
+                os.path.join(win_fonts, "arialbi.ttf"),
+                os.path.join(win_fonts, "segoeuiz.ttf"),
+                os.path.join(bundled_fonts, "Ubuntu-BI.ttf"),
+                "/usr/share/fonts/truetype/liberation2/LiberationSans-BoldItalic.ttf",
+            ],
+        },
+    }
 
 
 def find_matching_system_ttf(font_name: str, flags: int = 0) -> str | None:
     """
-    Devuelve la ruta al archivo .ttf completo del sistema con soporte Unicode total
+    Devuelve la ruta al archivo .ttf completo del sistema o paquete con soporte Unicode total
     (tildes, ñ, símbolos) que mejor corresponde a la fuente original del PDF.
     """
     clean = (font_name or "").lower()
@@ -140,15 +241,16 @@ def find_matching_system_ttf(font_name: str, flags: int = 0) -> str | None:
     else:
         family_key = "sans"
 
-    candidates = SYSTEM_TTF_CANDIDATES.get(family_key, {}).get((is_bold, is_italic), [])
+    font_map = _get_font_candidates_map()
+    candidates = font_map.get(family_key, {}).get((is_bold, is_italic), [])
     if not candidates:
-        candidates = SYSTEM_TTF_CANDIDATES.get(family_key, {}).get((is_bold, False), [])
+        candidates = font_map.get(family_key, {}).get((is_bold, False), [])
     for path in candidates:
         if os.path.exists(path):
             return path
 
     # Respaldo general Sans
-    for path in SYSTEM_TTF_CANDIDATES["sans"].get((is_bold, False), []):
+    for path in font_map["sans"].get((is_bold, False), []):
         if os.path.exists(path):
             return path
     return None
@@ -582,9 +684,14 @@ def get_rapid_ocr_engine():
     """Inicializa y reutiliza en memoria la instancia de RapidOCR (ONNX Runtime)."""
     global _rapid_ocr_instance
     if _rapid_ocr_instance is None:
-        from rapidocr_onnxruntime import RapidOCR
+        try:
+            from rapidocr import RapidOCR  # type: ignore
 
-        _rapid_ocr_instance = RapidOCR()
+            _rapid_ocr_instance = RapidOCR()
+        except ImportError:
+            from rapidocr_onnxruntime import RapidOCR  # type: ignore
+
+            _rapid_ocr_instance = RapidOCR()
     return _rapid_ocr_instance
 
 
@@ -756,6 +863,22 @@ def _run_tesseract_detailed(gray_img: "np.ndarray", language: str) -> list[tuple
     import pytesseract
     from pytesseract import Output
 
+    if os.name == "nt":
+        base_dir = get_backend_root_dir()
+        win_tess_candidates = [
+            os.path.join(base_dir, "tesseract", "tesseract.exe"),
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+        ]
+        for candidate in win_tess_candidates:
+            if candidate and os.path.exists(candidate):
+                pytesseract.pytesseract.tesseract_cmd = candidate
+                tessdata_dir = os.path.join(os.path.dirname(candidate), "tessdata")
+                if os.path.isdir(tessdata_dir):
+                    os.environ["TESSDATA_PREFIX"] = tessdata_dir
+                break
+
     lang_map = {
         "es": "spa+eng",
         "en": "eng",
@@ -797,12 +920,38 @@ def _run_tesseract_detailed(gray_img: "np.ndarray", language: str) -> list[tuple
 
 def _run_rapidocr_detailed(png_bytes: bytes) -> list[tuple[list[float], str, float]]:
     """
-    Ejecuta RapidOCR (PP-OCRv4 ONNX) sobre la imagen a 300 DPI y devuelve las cajas
-    [x0, y0, x1, y1], texto y confianza.
+    Ejecuta RapidOCR (PP-OCR ONNX) sobre la imagen a 300 DPI y devuelve las cajas
+    [x0, y0, x1, y1], texto y confianza (compatible tanto con rapidocr >=2.0 como con rapidocr_onnxruntime 1.x).
     """
     engine = get_rapid_ocr_engine()
-    ocr_out, _ = engine(png_bytes)
+    raw_res = engine(png_bytes)
     detections: list[tuple[list[float], str, float]] = []
+    if raw_res is None:
+        return detections
+
+    # Formato nuevo rapidocr >= 2.0 / 3.0 (objeto con .boxes, .txts, .scores)
+    if hasattr(raw_res, "boxes") and hasattr(raw_res, "txts"):
+        boxes = getattr(raw_res, "boxes", None)
+        txts = getattr(raw_res, "txts", None)
+        scores = getattr(raw_res, "scores", None)
+        if boxes is None or txts is None:
+            return detections
+        for idx, recognized_text in enumerate(txts):
+            clean = (recognized_text or "").strip()
+            if not clean:
+                continue
+            box = boxes[idx]
+            xs = [float(pt[0]) for pt in box]
+            ys = [float(pt[1]) for pt in box]
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            sc = float(scores[idx]) if scores is not None and idx < len(scores) else 0.92
+            if sc >= 0.35:
+                detections.append(([x0, y0, x1, y1], clean, min(1.0, sc)))
+        return detections
+
+    # Formato clásico rapidocr_onnxruntime 1.x: (ocr_out, elapse)
+    ocr_out = raw_res[0] if isinstance(raw_res, tuple) else raw_res
     if not ocr_out:
         return detections
 
@@ -1025,6 +1174,10 @@ def convert_pdf_to_word(
     Si detecta páginas escaneadas sin texto nativo, aplica primero OCR a 300 DPI para que el
     documento Word resultante contenga texto editable en lugar de solo una imagen plana.
     """
+    # Parche de compatibilidad para PyMuPDF >= 1.24.3 / 2.0+ requerido por pdf2docx
+    if not hasattr(fitz.Rect, "get_area"):
+        fitz.Rect.get_area = lambda self: abs(self)  # type: ignore
+
     from pdf2docx import Converter
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")

@@ -1,19 +1,27 @@
-# Python
+# Python / Motor Backend
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
 venv/
 env/
+backend/.venv/
+backend/build/
+backend/dist/
+*.spec
 
-# Node / Frontend
+# Node / Electron / Instaladores compilados
 node_modules/
+frontend/node_modules/
 frontend/dist/
 frontend/dist-electron/
 frontend/release/
+release/
+Edit-PDF.exe
+Edit-PDF-Setup.exe
 *.log
 
-# OS / IDE
+# Sistema Operativo / IDEs
 .DS_Store
 Thumbs.db
 .vscode/

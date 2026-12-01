@@ -877,7 +877,7 @@ export function EditPdfView({
           : 'Error de conexión con el motor Python.';
       onNotify(
         'error',
-        `No se pudo guardar el PDF (${msg}). Verifica que el contenedor Docker esté activo.`
+        `No se pudo guardar el PDF (${msg}).`
       );
     } finally {
       setIsSaving(false);

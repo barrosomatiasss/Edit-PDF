@@ -6,6 +6,12 @@ from app.services import pdf_service
 router = APIRouter()
 
 
+@router.get("/health")
+async def health_check():
+    """Verifica que el motor local de procesamiento PDF está activo."""
+    return {"status": "ok"}
+
+
 @router.post("/extract-text")
 async def extract_text_spans(file: UploadFile = File(...)):
     """Extrae todos los bloques/líneas de texto del PDF con su fuente, tamaño, color y posición."""

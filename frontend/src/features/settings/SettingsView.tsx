@@ -163,7 +163,7 @@ export function SettingsView({
       {/* Conexión con motor */}
       <div className="p-5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-3">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          Motor de procesamiento (Docker / Local)
+          Motor de procesamiento local
         </h2>
         <div>
           <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">

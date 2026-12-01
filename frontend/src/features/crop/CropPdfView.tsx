@@ -299,7 +299,7 @@ export function CropPdfView({
           : 'Error al conectar con el motor Python.';
       onNotify(
         'error',
-        `No se pudo recortar el PDF (${msg}). Verifica que el contenedor Docker esté activo.`
+        `No se pudo recortar el PDF (${msg}).`
       );
     } finally {
       setIsCropping(false);

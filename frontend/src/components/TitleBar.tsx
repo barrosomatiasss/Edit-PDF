@@ -24,15 +24,9 @@ export function TitleBar() {
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       className="h-9 shrink-0 w-full bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800/90 pl-3.5 flex items-center justify-between select-none transition-colors"
     >
-      {/* Izquierda: Logo + Nombre exactamente al mismo nivel central */}
-      <div className="flex items-center gap-2 h-full">
-        <img
-          src="./icon.svg"
-          alt="Edit-PDF"
-          className="w-4 h-4 object-contain shrink-0"
-          draggable={false}
-        />
-        <span className="text-xs font-semibold tracking-tight leading-none text-zinc-800 dark:text-zinc-200">
+      {/* Izquierda: Nombre de ventana sutil al mismo nivel que los controles (estilo Antigravity) */}
+      <div className="flex items-center h-full">
+        <span className="text-xs font-medium tracking-tight leading-none text-zinc-500 dark:text-zinc-400">
           Edit-PDF
         </span>
       </div>

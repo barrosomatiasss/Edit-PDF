@@ -193,7 +193,7 @@ export function PdfToWordView({
           : 'Error al conectar con el motor Python.';
       onNotify(
         'error',
-        `No se pudo convertir a Word (${msg}). Verifica que el contenedor Docker esté activo.`
+        `No se pudo convertir a Word (${msg}).`
       );
     } finally {
       setIsConverting(false);

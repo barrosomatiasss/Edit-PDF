@@ -1,14 +1,14 @@
 {
-  "name": "edit-pdf-root",
+  "name": "edit-pdf-workspace",
   "private": true,
-  "version": "0.1.0",
-  "description": "Atajos de raíz para Edit-PDF",
+  "version": "1.0.0",
+  "description": "Suite de escritorio para Windows de visualización, edición y procesamiento local de PDF",
   "scripts": {
-    "start": "docker compose up -d --build && npm --prefix frontend run dev",
+    "setup": "node scripts/setup.cjs",
     "dev": "npm --prefix frontend run dev",
-    "backend:up": "docker compose up -d --build",
-    "backend:down": "docker compose down",
-    "install:frontend": "npm --prefix frontend install",
-    "build:win": "npm --prefix frontend run build:win"
+    "start": "npm --prefix frontend run dev",
+    "build:engine": "node scripts/build-engine.cjs",
+    "build:ui": "npm --prefix frontend run build && node scripts/build-launcher.cjs",
+    "dist": "node scripts/build-engine.cjs && npm --prefix frontend run pack:installer && node scripts/build-launcher.cjs"
   }
 }
