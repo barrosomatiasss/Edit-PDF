@@ -25,4 +25,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('window-maximized-changed', listener);
     };
   },
+  consumeStartupPdf: (): Promise<{ name: string; data: Uint8Array } | null> => {
+    return ipcRenderer.invoke('consume-startup-pdf');
+  },
+  onExternalPdfOpened: (
+    callback: (payload: { name: string; data: Uint8Array }) => void
+  ) => {
+    const listener = (
+      _event: unknown,
+      payload: { name: string; data: Uint8Array }
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('external-pdf-opened', listener);
+    return () => {
+      ipcRenderer.removeListener('external-pdf-opened', listener);
+    };
+  },
 });

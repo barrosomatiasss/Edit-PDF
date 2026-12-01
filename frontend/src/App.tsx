@@ -75,11 +75,47 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Cargar historial de PDFs recientes desde IndexedDB al iniciar
+  // Cargar historial de PDFs recientes y abrir cualquier PDF recibido desde Windows ("Abrir con")
   useEffect(() => {
-    loadRecentPdfs().then((records) => {
-      setRecentFiles(records);
+    let cancelled = false;
+
+    const openExternalPayload = async (payload: {
+      name: string;
+      data: Uint8Array;
+    }) => {
+      const bytes = new Uint8Array(payload.data);
+      const file = new File([bytes], payload.name, { type: 'application/pdf' });
+      setSharedFile(file);
+      setShowSharedPrompt(true);
+      setActiveTool('home');
+      setActiveViewerFile(file);
+      const updated = await saveRecentPdf(file);
+      if (!cancelled) {
+        setRecentFiles(updated);
+      }
+    };
+
+    (async () => {
+      const [initialRecords, startupPdf] = await Promise.all([
+        loadRecentPdfs(),
+        window.electronAPI?.consumeStartupPdf?.() ?? Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+      if (startupPdf) {
+        await openExternalPayload(startupPdf);
+      } else {
+        setRecentFiles(initialRecords);
+      }
+    })();
+
+    const unsubscribe = window.electronAPI?.onExternalPdfOpened?.((payload) => {
+      void openExternalPayload(payload);
     });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   const toggleTheme = () => {

@@ -22,27 +22,21 @@ Suite de escritorio moderna, rápida y 100% offline para visualizar, editar, uni
 
 ## Vistas
 
-### Inicio y Documentos Recientes
-![Inicio y Documentos Recientes](docs/screenshots/01-recientes.png)
+### Inicio y Documentos Recientes · Visor continuo y panel de páginas
 
-### Visor continuo y panel lateral de páginas
-![Visor continuo de PDF](docs/screenshots/02-visor-continuo.png)
+![Inicio, Recientes y Visor continuo](docs/screenshots/vista-01-inicio-visor.png)
 
-### Edición vectorial de texto in-situ
-![Editar PDF](docs/screenshots/03-editar-pdf.png)
+### Edición vectorial in-situ · Unir múltiples PDFs
 
-### Unir y Recortar PDFs
-![Unir PDFs](docs/screenshots/04-unir-pdfs.png)
+![Editar PDF y Unir PDFs](docs/screenshots/vista-02-editar-unir.png)
 
-![Recortar PDF](docs/screenshots/05-recortar-pdf.png)
+### Recortar márgenes de PDF · Conversión a Word (`.docx`)
 
-### Conversión a Word (`.docx`) y Reconocimiento OCR (300 DPI)
-![PDF a Word](docs/screenshots/06-pdf-a-word.png)
+![Recortar PDF y PDF a Word](docs/screenshots/vista-03-recortar-word.png)
 
-![Texto OCR](docs/screenshots/07-texto-ocr.png)
+### Texto OCR (300 DPI) y PDF Buscable · Interfaz en Modo Claro
 
-### Temas: Modo Claro y Modo Oscuro
-![Interfaz en Modo Claro](docs/screenshots/08-ajustes-modo-claro.png)
+![Texto OCR y Modo Claro](docs/screenshots/vista-04-ocr-claro.png)
 
 ## Atajos de teclado
 

@@ -47,9 +47,22 @@ namespace EditPdfLauncher
                     return;
                 }
 
+                string quotedArgs = "";
+                if (args != null && args.Length > 0)
+                {
+                    string[] escaped = new string[args.Length];
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        string arg = args[i] ?? "";
+                        escaped[i] = "\"" + arg.Replace("\"", "\\\"") + "\"";
+                    }
+                    quotedArgs = string.Join(" ", escaped);
+                }
+
                 ProcessStartInfo appPsi = new ProcessStartInfo
                 {
                     FileName = electronExe,
+                    Arguments = quotedArgs,
                     WorkingDirectory = rootDir,
                     UseShellExecute = false
                 };
