@@ -1,158 +1,108 @@
-<div align="center">
-  <img src="frontend/public/icon.svg" alt="Edit-PDF Logo" width="96" height="96" />
+# Edit-PDF
 
-  <h1>Edit-PDF</h1>
+Suite de escritorio moderna, rápida y 100% offline para visualizar, editar, unir, recortar y convertir documentos PDF construida en **Electron + React + TypeScript**, con un motor local de procesamiento vectorial y visión artificial en **Python (FastAPI + PyMuPDF + OpenCV + RapidOCR)**.
 
-  <p>
-    <strong>Suite de escritorio para Windows para leer, editar, unir, recortar y convertir archivos PDF 100% en tu PC.</strong><br />
-    Sin conexión a internet • Sin subir archivos a la nube • Sin marcas de agua • Sin límites
-  </p>
+## Características principales
 
-  <p>
-    <img src="https://img.shields.io/badge/Plataforma-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square&logo=windows" alt="Windows 10/11" />
-    <img src="https://img.shields.io/badge/Privacidad-100%25%20Local%20%26%20Offline-10B981?style=flat-square" alt="100% Offline" />
-    <img src="https://img.shields.io/badge/Restricciones-Sin%20Marcas%20de%20Agua-F59E0B?style=flat-square" alt="Sin Marcas de Agua" />
-    <img src="https://img.shields.io/badge/Versi%C3%B3n-1.0.0-18181B?style=flat-square" alt="Versión 1.0.0" />
-  </p>
+- **Biblioteca de recientes y Visor continuo**: Importación de archivos `.pdf` con generación automática de portada, conteo de páginas y tamaño persistidos localmente en `IndexedDB`. Lectura fluida con la rueda del mouse, control de zoom, rotación de 90°, panel lateral desplegable de miniaturas (`Páginas`) y envío en un clic hacia cualquier herramienta.
+- **Edición de texto in-situ (`Ctrl+F` / `Ctrl+Z`)**:
+  - Selección directa sobre cualquier línea de texto de la hoja con menú contextual flotante.
+  - Reemplazo quirúrgico preservando fondos de color, alineación de línea base alfabética (`origin`), tamaño en `pt`, color hexadecimal y tipografía embebida o equivalente del sistema.
+  - Búsqueda y reemplazo masivo en todo el documento y restauración individual o total al texto original.
+- **Unión y Recorte interactivo**:
+  - **Unir PDFs**: Cola visual de tarjetas reordenables mediante *drag & drop*, rotación individual de 90°, duplicación y filtrado por rangos personalizados de páginas (`1-3, 5`).
+  - **Recortar PDF**: Recuadro interactivo de 8 tiradores directamente sobre el lienzo con guías de proporción y ajuste numérico de márgenes (`%`), aplicable a la página actual o a todo el documento (`CropBox`).
+- **Conversión a Word (`.docx`) y Texto OCR (300 DPI)**:
+  - **PDF a Word**: Reconstrucción editable de párrafos, columnas, tablas e imágenes mediante `pdf2docx`, con pre-procesamiento OCR automático cuando detecta documentos escaneados sin capa de texto.
+  - **Motor OCR de alta precisión**: Limpieza de imagen a 300 DPI con `OpenCV` (*Deskew* bicúbico + Filtro Bilateral + ecualización *CLAHE* + enfoque *Unsharp Mask*) combinada con inferencia neural `ONNX` (`RapidOCR` / `Tesseract LSTM`).
+  - Exportación a `.txt`, copiado rápido y generación de **PDF Buscable** inyectando una capa invisible de texto seleccionable Unicode (`render_mode=3`).
+- **Interfaz adaptable y autónoma**:
+  - Temas **Modo Oscuro** y **Modo Claro** integrados con controles nativos de ventana sin bordes, barra lateral ocultable (`Ctrl+B`) y notificaciones flotantes.
+  - Ejecución 100% local sin conexión a internet: Electron inicia y detiene automáticamente el motor interno al abrir y cerrar la aplicación.
 
-  <br />
+## Vistas
 
-  <a href="../../releases/latest/download/Edit-PDF-Setup.exe">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20Instalador%20para%20Windows%20(Edit--PDF--Setup.exe)-18181B?style=for-the-badge" alt="Descargar Edit-PDF para Windows" />
-  </a>
-  <p>
-    <sub>¿Buscas versiones anteriores? Revisa la sección de <a href="../../releases"><strong>Releases</strong></a>.</sub>
-  </p>
-</div>
+### Inicio y Documentos Recientes
+![Inicio y Documentos Recientes](docs/screenshots/01-recientes.png)
 
----
+### Visor continuo y panel lateral de páginas
+![Visor continuo de PDF](docs/screenshots/02-visor-continuo.png)
 
-## ¿Por qué usar Edit-PDF?
+### Edición vectorial de texto in-situ
+![Editar PDF](docs/screenshots/03-editar-pdf.png)
 
-La mayoría de las herramientas de PDF gratuitas en internet te obligan a subir tus documentos privados a servidores desconocidos, limitan la cantidad de archivos por hora o agregan marcas de agua. **Edit-PDF** resuelve todo eso directamente en tu computadora:
+### Unir y Recortar PDFs
+![Unir PDFs](docs/screenshots/04-unir-pdfs.png)
 
-- **Privacidad Total (100% Offline)**: Tus contratos, recibos, DNI, certificados o libros se procesan íntegramente en la memoria de tu PC. Ningún documento sale jamás a internet.
-- **Edición Real sobre el Diseño Original**: Modifica palabras, fechas, importes o títulos haciendo clic sobre el texto sin desarmar la maquetación, conservando los fondos de color, la alineación y las tipografías.
-- **Todo en un Solo Programa**: Incluye lector continuo de PDFs, editor de texto, unificador visual, recortador de márgenes, conversor a Word editable y reconocimiento óptico (OCR) para documentos escaneados.
-- **Listo para Usar**: El instalador ya trae integrado su propio motor de procesamiento; el usuario no necesita instalar Python, Java ni programas adicionales.
+![Recortar PDF](docs/screenshots/05-recortar-pdf.png)
 
----
+### Conversión a Word (`.docx`) y Reconocimiento OCR (300 DPI)
+![PDF a Word](docs/screenshots/06-pdf-a-word.png)
 
-## Herramientas Incluidas
+![Texto OCR](docs/screenshots/07-texto-ocr.png)
 
-| Herramienta | ¿Qué puedes hacer con ella? |
-| :--- | :--- |
-| **Recientes y Visor** | Guarda en tarjetas visuales con portada los últimos PDFs que abriste. Permite leer documentos largos de corrido con la rueda del mouse, hacer zoom, rotar vistas, saltar entre miniaturas de página y enviar el archivo a cualquier otra herramienta con un clic. |
-| **Editar PDF** | Haz clic directamente sobre cualquier línea de texto del PDF para modificar su contenido o color mediante un editor flotante. Incluye **Buscar y Reemplazar** en todo el documento y opción de restaurar el texto original. |
-| **Unir PDFs** | Carga dos o más documentos PDF, arrastra y suelta sus tarjetas para definir el orden exacto, rota archivos individuales o indica rangos específicos de páginas (ej. `1-3, 5`) antes de combinarlos en un único PDF. |
-| **Recortar PDF** | Ajusta visualmente el área útil de la hoja arrastrando los 8 tiradores interactivos o ingresando porcentajes exactos de margen superior, inferior, izquierdo y derecho (aplicable a una página o a todo el PDF). |
-| **PDF a Word (`.docx`)** | Convierte tu PDF en un archivo editable de Microsoft Word conservando párrafos, columnas, tablas e imágenes. Si detecta un PDF escaneado sin texto, aplica OCR automáticamente antes de convertirlo. |
-| **Texto OCR (300 DPI)** | Extrae el texto de documentos escaneados, fotocopias o imágenes con limpieza automática de inclinación y contraste (*OpenCV + Motor Neural ONNX*). Permite copiar el texto, bajarlo en `.txt` o descargar un **nuevo PDF Buscable** donde puedes seleccionar y buscar palabras. |
+### Temas: Modo Claro y Modo Oscuro
+![Interfaz en Modo Claro](docs/screenshots/08-ajustes-modo-claro.png)
 
-> **Personalización incluida**: Alterna en cualquier momento entre **Modo Oscuro** y **Modo Claro**, oculta el panel lateral para aprovechar toda la pantalla y configura el idioma por defecto del OCR o el sufijo de tus archivos exportados desde **Ajustes**.
-
----
-
-## Instalación Paso a Paso (Usuarios de Windows)
-
-1. **Descarga el instalador**: Haz clic en el botón de descarga superior para bajar **`Edit-PDF-Setup.exe`** (o descárgalo desde la pestaña **[Releases](../../releases)** a la derecha de esta página).
-2. **Ejecuta el instalador**: Abre `Edit-PDF-Setup.exe` con doble clic.
-   > **Nota sobre el aviso de Windows SmartScreen**: Al ser una aplicación independiente gratuita sin certificado comercial pago de Microsoft, la primera vez que abras el instalador Windows puede mostrar una ventana azul diciendo *"Windows protegió su PC"*. Simplemente haz clic en **"Más información"** y luego en **"Ejecutar de todas formas"**.
-3. **Finaliza y usa la app**: Elige la carpeta donde deseas instalarlo (o deja la predeterminada) y abre **Edit-PDF** desde el acceso directo creado en tu **Escritorio** o en el **Menú Inicio**.
-
----
-
-## Atajos de Teclado
+## Atajos de teclado
 
 | Atajo | Acción |
 | :--- | :--- |
-| `Ctrl + S` | Guardar / Exportar el documento en la herramienta activa |
-| `Ctrl + Z` | Deshacer el último cambio de texto (en *Editar PDF*) |
-| `Ctrl + F` | Abrir o cerrar la barra de *Buscar y Reemplazar* (en *Editar PDF*) |
-| `Ctrl + B` | Ocultar o volver a mostrar el panel lateral izquierdo |
-| `Flecha Izq.` / `Flecha Der.` | Ir a la página anterior o siguiente del documento |
-| `Esc` | Cerrar el editor flotante de texto o volver desde el Visor a *Recientes* |
+| `←` / `→` | Página anterior / siguiente |
+| `Ctrl + S` | Guardar / exportar el archivo en la herramienta activa |
+| `Ctrl + Z` | Deshacer el último cambio de texto en *Editar PDF* |
+| `Ctrl + F` | Abrir/cerrar buscador y reemplazo en *Editar PDF* |
+| `Ctrl + B` | Mostrar/ocultar barra lateral principal |
+| `Esc` | Cerrar editor flotante de texto o volver desde el visor a *Recientes* |
 
----
+## Descarga (Releases)
 
-## Preguntas Frecuentes (FAQ)
+Podés descargar el instalador compilado directamente desde la pestaña [Releases](https://github.com/barrosomatiasss/Edit-PDF/releases) de GitHub:
 
-<details>
-<summary><strong>¿Necesito estar conectado a internet para usar Edit-PDF?</strong></summary>
-<br />
-No. Todas las herramientas (incluida la conversión a Word y el reconocimiento de texto OCR) funcionan <strong>100% sin conexión a internet</strong>.
-</details>
+- **Windows (x86_64)**: descargá `Edit-PDF-Setup.exe`, ejecutalo y abrí **Edit-PDF** desde el Escritorio o el Menú Inicio *(no requiere instalar Python, Node.js ni Docker; si Windows SmartScreen muestra un aviso la primera vez, elegí "Más información" → "Ejecutar de todas formas")*.
 
-<details>
-<summary><strong>¿Necesito instalar Python, Docker o Microsoft Word en mi computadora?</strong></summary>
-<br />
-No. El instalador <code>Edit-PDF-Setup.exe</code> es completamente autónomo y ya empaqueta internamente todo lo necesario para funcionar en Windows 10 y Windows 11 (64 bits).
-</details>
+## Compilar desde el código fuente
 
-<details>
-<summary><strong>¿Puedo editar un PDF que fue escaneado como imagen?</strong></summary>
-<br />
-Los PDFs escaneados son fotografías de papel y no tienen texto seleccionable de fábrica. Para trabajar con ellos, pásalos primero por la herramienta <strong>Texto OCR</strong> (para extraer su texto o generar un <em>PDF Buscable</em>) o por <strong>PDF a Word</strong> para obtener un documento <code>.docx</code> editable.
-</details>
+### Requisitos previos
 
-<details>
-<summary><strong>¿Dónde se guardan mis documentos recientes?</strong></summary>
-<br />
-El historial de tarjetas recientes se guarda únicamente de forma local en tu propia computadora para que puedas retomar la lectura rápido, y puedes quitar tarjetas individuales o vaciar todo el historial con un clic en <em>"Limpiar historial"</em>.
-</details>
-
----
-
-## Para Desarrolladores (Compilar desde Código Fuente)
-
-Si eres programador y deseas modificar el proyecto o compilarlo desde cero en tu entorno local:
-
-### Tecnologías Utilizadas
-- **Interfaz de Escritorio**: Electron 33 + React 18 + TypeScript + Vite + Tailwind CSS + PDF.js.
-- **Motor Local de Procesamiento**: Python + FastAPI + Uvicorn + PyMuPDF (`pymupdf`) + `pdf2docx` + OpenCV + RapidOCR (`onnxruntime`), empaquetado como binario nativo con `PyInstaller` y gestionado automáticamente en segundo plano por Electron.
-
-### Requisitos de Desarrollo
 - **Windows 10 / 11 (x64)**
 - **Node.js 18+**
 - **Python 3.11+**
 
-### Comandos Principales
+### Instalar, ejecutar y empaquetar
 
-1. **Clonar e instalar todo el entorno automáticamente** *(crea `backend/.venv`, instala dependencias Python, descarga fuentes base, pre-carga modelos ONNX y ejecuta `npm install` en `frontend`)*:
-   ```powershell
-   git clone <URL_DEL_REPOSITORIO>
-   cd Edit-PDF
-   npm run setup
-   ```
+```powershell
+# Clonar el repositorio e instalar automáticamente el entorno (.venv, modelos ONNX, fuentes y node_modules)
+git clone https://github.com/barrosomatiasss/Edit-PDF.git
+cd Edit-PDF
+npm run setup
 
-2. **Ejecutar en modo desarrollo** *(abre la ventana de Electron conectada en caliente a Vite e inicia automáticamente el motor Python local)*:
-   ```powershell
-   npm run dev
-   ```
+# Ejecutar en modo desarrollo
+npm run dev
 
-3. **Compilar el instalador independiente de producción (`Edit-PDF-Setup.exe`)**:
-   ```powershell
-   npm run dist
-   ```
-   El instalador final quedará generado en `frontend/release/Edit-PDF-Setup.exe`.
+# Compilar el motor nativo y generar el instalador en frontend/release/Edit-PDF-Setup.exe
+npm run dist
+```
 
-### Estructura del Proyecto
+## Estructura del proyecto
 
 ```text
 Edit-PDF/
 ├── backend/                  # Motor local en Python (FastAPI + PyMuPDF + pdf2docx + RapidOCR + OpenCV)
 │   ├── app/
-│   │   ├── routers/          # Endpoints locales (/api/pdf/edit, /merge, /crop, /to-word, /ocr)
-│   │   └── services/         # Lógica vectorial de edición, unión, recorte, Word y OCR 300 DPI
-│   ├── fonts/                # Fuentes TrueType base incluidas junto al motor
-│   ├── scripts/              # Preparación de fuentes/modelos y empaquetado PyInstaller
-│   ├── main.py               # Servidor local autogestionado
+│   │   ├── routers/          # Endpoints HTTP locales (/api/pdf/...)
+│   │   └── services/         # Edición vectorial, unión, recorte, Word y OCR 300 DPI
+│   ├── fonts/                # Fuentes TrueType base incluidas en el paquete
+│   ├── scripts/              # Descarga de recursos y compilación PyInstaller
+│   ├── main.py               # Entrada del servidor local
 │   └── requirements.txt      # Dependencias de Python
+├── docs/
+│   └── screenshots/          # Capturas de pantalla de la aplicación
 ├── frontend/                 # Aplicación de escritorio (Electron + React + TypeScript + Tailwind)
-│   ├── electron/             # Proceso principal, controles de ventana e inicio/apagado del motor
-│   ├── public/               # Íconos de la aplicación (.svg, .png, .ico)
+│   ├── electron/             # Proceso principal, controles de ventana y gestión del motor Python
+│   ├── public/               # Íconos (.svg, .png, .ico)
 │   ├── scripts/              # Sincronización de recursos de compilación
-│   └── src/                  # Componentes, vistas de herramientas y almacenamiento local
-├── scripts/                  # Scripts maestros de automatización (setup, build-engine, launcher)
-└── package.json              # Comandos unificados en la raíz (setup, dev, dist)
+│   └── src/                  # Componentes y vistas de cada herramienta
+├── scripts/                  # Automatización de setup, compilación de motor y lanzador
+└── package.json              # Comandos unificados (setup, dev, dist)
 ```
