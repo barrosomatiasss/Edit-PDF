@@ -1,6 +1,6 @@
-*.cjs linguist-vendored
-*.js linguist-vendored
-*.ps1 linguist-vendored
-*.cs linguist-vendored
-*.html linguist-vendored
-*.css linguist-vendored
+*.cjs linguist-vendored=true
+*.js linguist-vendored=true
+*.ps1 linguist-vendored=true
+*.cs linguist-vendored=true
+*.html linguist-vendored=true
+*.css linguist-vendored=true

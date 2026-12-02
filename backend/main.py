@@ -1,3 +1,5 @@
+"""Local FastAPI server entry point for the Edit-PDF Python engine."""
+
 import io
 import os
 import sys
