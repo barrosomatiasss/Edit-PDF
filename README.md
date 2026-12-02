@@ -4,7 +4,7 @@ Suite de escritorio moderna, rápida y 100% offline para visualizar, editar, uni
 
 ## Características principales
 
-- **Biblioteca de recientes y Visor continuo**: Importación de archivos `.pdf` con generación automática de portada, conteo de páginas y tamaño persistidos localmente en `IndexedDB`. Lectura fluida con la rueda del mouse, control de zoom, rotación de 90°, panel lateral desplegable de miniaturas (`Páginas`) y envío en un clic hacia cualquier herramienta.
+- **Biblioteca de recientes y Visor continuo**: Importación de archivos `.pdf` (también mediante **Abrir con → Edit-PDF** desde el Explorador de Windows) con generación automática de portada, conteo de páginas y tamaño persistidos localmente en `IndexedDB`. Lectura fluida con la rueda del mouse, control de zoom, rotación de 90°, panel lateral desplegable de miniaturas (`Páginas`) y envío en un clic hacia cualquier herramienta.
 - **Edición de texto in-situ (`Ctrl+F` / `Ctrl+Z`)**:
   - Selección directa sobre cualquier línea de texto de la hoja con menú contextual flotante.
   - Reemplazo quirúrgico preservando fondos de color, alineación de línea base alfabética (`origin`), tamaño en `pt`, color hexadecimal y tipografía embebida o equivalente del sistema.
