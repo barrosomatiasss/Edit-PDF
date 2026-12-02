@@ -1,6 +1,6 @@
-# Ocultar scripts auxiliares, configuraciones y archivos de entrada de las estadísticas de lenguajes en GitHub
-scripts/** linguist-detectable=false
-frontend/scripts/** linguist-detectable=false
-frontend/*.js linguist-detectable=false
-frontend/index.html linguist-detectable=false
-frontend/src/index.css linguist-detectable=false
+*.cjs linguist-vendored
+*.js linguist-vendored
+*.ps1 linguist-vendored
+*.cs linguist-vendored
+*.html linguist-vendored
+*.css linguist-vendored
